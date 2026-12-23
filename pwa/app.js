@@ -1,0 +1,1539 @@
+(() => {
+  "use strict";
+
+  const STORAGE_KEY_LOANS = "lendbook_pwa_loans_v1";
+  const STORAGE_KEY_PREFS = "lendbook_pwa_prefs_v1";
+  const DAY_MS = 86400000;
+
+  const CURRENCIES = [
+    { code: "INR", symbol: "₹", name: "Indian Rupee" },
+    { code: "USD", symbol: "$", name: "US Dollar" },
+    { code: "EUR", symbol: "€", name: "Euro" },
+    { code: "GBP", symbol: "£", name: "British Pound" },
+    { code: "AED", symbol: "AED ", name: "UAE Dirham" },
+  ];
+
+  const AVATAR_PALETTES = [
+    ["#D7EFE2", "#0F5132"],
+    ["#DBEAFE", "#1D4ED8"],
+    ["#FEF3C7", "#B45309"],
+    ["#FCE7F3", "#BE185D"],
+    ["#EDE9FE", "#6D28D9"],
+    ["#FFEDD5", "#C2410C"],
+    ["#CCFBF1", "#0F766E"],
+    ["#E0E7FF", "#3730A3"],
+  ];
+
+  // Safe runtime state
+  let state = {
+    loans: loadLoans(),
+    prefs: loadPrefs(),
+    screen: "home", // home | detail | addEdit | calculator
+    search: "",
+    filter: "ALL",
+    selectedContactKey: null,
+    selectedLoanId: null,
+    editingLoanId: null,
+    prefillContact: null,
+    bannerDismissed: false,
+    online: navigator.onLine,
+    deferredInstallPrompt: null,
+    installDismissed: false,
+    calc: {
+      principal: "50000",
+      rate: "12",
+      tenureMonths: "12",
+      interestType: "SIMPLE",
+      payments: [{ id: 1, amount: "10000", label: "Payment 1" }],
+    },
+  };
+
+  const els = {
+    screenRoot: document.getElementById("screen-root"),
+    bottomNav: document.getElementById("bottom-nav"),
+    navHome: document.getElementById("nav-home"),
+    navCalc: document.getElementById("nav-calculator"),
+    fabAdd: document.getElementById("fab-add"),
+    offlineBanner: document.getElementById("offline-banner"),
+    installBanner: document.getElementById("install-banner"),
+    installSubtitle: document.getElementById("install-subtitle"),
+    installActionBtn: document.getElementById("install-action-btn"),
+    installDismissBtn: document.getElementById("install-dismiss-btn"),
+    modalRoot: document.getElementById("modal-root"),
+    toast: document.getElementById("toast"),
+  };
+
+  // --- Utilities ---
+  function escapeHtml(value) {
+    return String(value ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function showToast(message) {
+    els.toast.textContent = message;
+    els.toast.classList.remove("hidden");
+    clearTimeout(showToast._timer);
+    showToast._timer = setTimeout(() => els.toast.classList.add("hidden"), 2400);
+  }
+
+  function startOfDay(ms) {
+    const d = new Date(ms);
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
+  }
+
+  function todayIso() {
+    const d = new Date();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${d.getFullYear()}-${m}-${day}`;
+  }
+
+  function msToIso(ms) {
+    const d = new Date(ms);
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${d.getFullYear()}-${m}-${day}`;
+  }
+
+  function isoToMs(iso) {
+    if (!iso) return startOfDay(Date.now());
+    const [y, m, d] = iso.split("-").map(Number);
+    return new Date(y, (m || 1) - 1, d || 1, 0, 0, 0, 0).getTime();
+  }
+
+  function computeDueDate(startMs, tenureMonths) {
+    const d = new Date(startOfDay(startMs));
+    d.setMonth(d.getMonth() + Math.max(1, tenureMonths));
+    return d.getTime();
+  }
+
+  function daysBetween(fromMs, toMs) {
+    return Math.round((startOfDay(toMs) - startOfDay(fromMs)) / DAY_MS);
+  }
+
+  function formatDate(ms) {
+    return new Date(ms).toLocaleDateString(undefined, {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+    });
+  }
+
+  function getCurrency() {
+    return CURRENCIES.find((c) => c.code === state.prefs.currency) || CURRENCIES[0];
+  }
+
+  function formatIndianNumber(absAmount, hasDecimals) {
+    const raw = hasDecimals ? absAmount.toFixed(2) : String(Math.round(absAmount));
+    const [intPart, decPart] = raw.split(".");
+    let grouped = intPart;
+    if (intPart.length > 3) {
+      const lastThree = intPart.slice(-3);
+      const rest = intPart.slice(0, -3);
+      grouped = rest.replace(/\B(?=(\d{2})+(?!\d))/g, ",") + "," + lastThree;
+    }
+    return decPart !== undefined ? `${grouped}.${decPart}` : grouped;
+  }
+
+  function formatMoney(amount, currency = getCurrency()) {
+    const safe = Math.abs(amount) < 0.005 ? 0 : amount;
+    const isNeg = safe < 0;
+    const absAmt = Math.abs(safe);
+    const hasDecimals = Math.abs(absAmt - Math.round(absAmt)) >= 0.005;
+    const formatted =
+      currency.code === "INR"
+        ? formatIndianNumber(absAmt, hasDecimals)
+        : absAmt.toLocaleString("en-US", {
+            minimumFractionDigits: hasDecimals ? 2 : 0,
+            maximumFractionDigits: hasDecimals ? 2 : 0,
+          });
+    return `${isNeg ? "-" : ""}${currency.symbol}${formatted}`;
+  }
+
+  function formatRate(rate) {
+    const clean = Math.abs(rate - Math.round(rate)) < 0.005 ? Math.round(rate) : rate.toFixed(1);
+    return `${clean}% / yr`;
+  }
+
+  function formatTenure(months) {
+    if (months <= 0) return "—";
+    if (months % 12 === 0) {
+      const y = months / 12;
+      return y === 1 ? "1 Year" : `${y} Years`;
+    }
+    if (months > 12) {
+      const y = Math.floor(months / 12);
+      const m = months % 12;
+      return `${y} yr ${m} mo`;
+    }
+    return months === 1 ? "1 Month" : `${months} Months`;
+  }
+
+  function avatarColors(name) {
+    let hash = 0;
+    for (let i = 0; i < name.length; i++) {
+      hash = (hash * 31 + name.charCodeAt(i)) | 0;
+    }
+    return AVATAR_PALETTES[Math.abs(hash) % AVATAR_PALETTES.length];
+  }
+
+  function contactKeyOf(name, phone) {
+    return `${(name || "").trim().toLowerCase()}|${(phone || "").trim()}`;
+  }
+
+  // --- Persistence (local device only; never cached by Service Worker) ---
+  function loadLoans() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY_LOANS);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveLoans() {
+    try {
+      localStorage.setItem(STORAGE_KEY_LOANS, JSON.stringify(state.loans));
+    } catch {
+      showToast("Could not save data on this device.");
+    }
+  }
+
+  function loadPrefs() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY_PREFS);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return {
+        currency: parsed.currency || "INR",
+        daysBeforeDue: Number.isFinite(parsed.daysBeforeDue) ? parsed.daysBeforeDue : 30,
+      };
+    } catch {
+      return { currency: "INR", daysBeforeDue: 30 };
+    }
+  }
+
+  function savePrefs() {
+    try {
+      localStorage.setItem(STORAGE_KEY_PREFS, JSON.stringify(state.prefs));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  function requireOnlineForWrite() {
+    if (!state.online) {
+      showToast("You're offline. Connect to the internet to update records.");
+      return false;
+    }
+    return true;
+  }
+
+  // --- Loan Math (matches Android LoanCalculator) ---
+  function computeInterest(principal, annualRate, tenureMonths, type) {
+    if (principal <= 0 || annualRate <= 0 || tenureMonths <= 0) return 0;
+    const years = tenureMonths / 12;
+    if (type === "COMPOUND") {
+      return Math.max(0, principal * Math.pow(1 + annualRate / 100, years) - principal);
+    }
+    return principal * (annualRate / 100) * years;
+  }
+
+  function computeReducingInterest(principal, annualRate, tenureMonths, startMs, dueMs, type, payments) {
+    if (principal <= 0 || annualRate <= 0 || tenureMonths <= 0) return 0;
+    const startDay = startOfDay(startMs);
+    const dueDay = startOfDay(dueMs);
+    const totalDays = Math.max(1, daysBetween(startDay, dueDay));
+    const tenureYears = tenureMonths / 12;
+
+    const relevant = (payments || [])
+      .filter((p) => p.amount > 0 && startOfDay(p.dateMillis) < dueDay)
+      .sort((a, b) => startOfDay(a.dateMillis) - startOfDay(b.dateMillis));
+
+    if (relevant.length === 0) {
+      return computeInterest(principal, annualRate, tenureMonths, type);
+    }
+
+    let remaining = principal;
+    let cursor = startDay;
+    let accrued = 0;
+
+    for (const p of relevant) {
+      const payDay = Math.min(dueDay, Math.max(startDay, startOfDay(p.dateMillis)));
+      const segDays = daysBetween(cursor, payDay);
+      if (segDays > 0 && remaining > 0) {
+        const segYears = (segDays / totalDays) * tenureYears;
+        accrued +=
+          type === "COMPOUND"
+            ? remaining * (Math.pow(1 + annualRate / 100, segYears) - 1)
+            : remaining * (annualRate / 100) * segYears;
+        cursor = payDay;
+      }
+      remaining = Math.max(0, remaining - p.amount);
+    }
+
+    const tailDays = daysBetween(cursor, dueDay);
+    if (tailDays > 0 && remaining > 0) {
+      const tailYears = (tailDays / totalDays) * tenureYears;
+      accrued +=
+        type === "COMPOUND"
+          ? remaining * (Math.pow(1 + annualRate / 100, tailYears) - 1)
+          : remaining * (annualRate / 100) * tailYears;
+    }
+
+    return Math.max(0, accrued);
+  }
+
+  function summarizeLoan(loan, todayMs = Date.now()) {
+    const startDay = startOfDay(loan.startDateMillis);
+    const dueDay = computeDueDate(startDay, loan.tenureMonths);
+    const totalDays = Math.max(1, daysBetween(startDay, dueDay));
+    const elapsed = Math.max(0, daysBetween(startDay, todayMs));
+    const daysLeft = daysBetween(todayMs, dueDay);
+    const interestType = loan.interestType === "COMPOUND" ? "COMPOUND" : "SIMPLE";
+    const interestMode = loan.interestMode === "REDUCING" ? "REDUCING" : "FIXED";
+
+    const fixedBaseline = computeInterest(
+      loan.principalAmount,
+      loan.annualInterestRate,
+      loan.tenureMonths,
+      interestType
+    );
+    const totalInterest =
+      interestMode === "REDUCING"
+        ? computeReducingInterest(
+            loan.principalAmount,
+            loan.annualInterestRate,
+            loan.tenureMonths,
+            startDay,
+            dueDay,
+            interestType,
+            loan.payments
+          )
+        : fixedBaseline;
+    const interestSaved = Math.max(0, fixedBaseline - totalInterest);
+    const totalPayable = loan.principalAmount + totalInterest;
+
+    const paymentsDesc = [...(loan.payments || [])].sort(
+      (a, b) => b.dateMillis - a.dateMillis || b.id - a.id
+    );
+    const totalPaid = paymentsDesc.reduce((sum, p) => sum + Number(p.amount || 0), 0);
+    const remainingBalance = Math.max(0, totalPayable - totalPaid);
+    const status =
+      remainingBalance <= 0.01
+        ? "SETTLED"
+        : daysLeft < 0
+        ? "OVERDUE"
+        : daysLeft <= 30
+        ? "DUE_SOON"
+        : "ACTIVE";
+
+    return {
+      ...loan,
+      contactKey: loan.contactKey || contactKeyOf(loan.name, loan.phone),
+      interestType,
+      interestMode,
+      startDay,
+      dueDay,
+      totalDays,
+      daysLeft,
+      totalInterest,
+      interestSaved,
+      totalPayable,
+      totalPaid,
+      remainingBalance,
+      status,
+      tenureProgress: status === "SETTLED" ? 1 : Math.min(1, Math.max(0, elapsed / totalDays)),
+      repaymentProgress: totalPayable <= 0 ? 1 : Math.min(1, Math.max(0, totalPaid / totalPayable)),
+      paymentsDesc,
+    };
+  }
+
+  function formatDaysLeftShort(summary) {
+    if (summary.status === "SETTLED") return "Paid in full";
+    if (summary.daysLeft < 0) {
+      const d = Math.abs(summary.daysLeft);
+      return d === 1 ? "Overdue 1 day" : `Overdue ${d} days`;
+    }
+    if (summary.daysLeft === 0) return "Due today";
+    if (summary.daysLeft === 1) return "1 day left";
+    return `${summary.daysLeft} days left`;
+  }
+
+  function computeData() {
+    const todayMs = Date.now();
+    const summaries = state.loans.map((l) => summarizeLoan(l, todayMs));
+    const map = new Map();
+    for (const loan of summaries) {
+      if (!map.has(loan.contactKey)) map.set(loan.contactKey, []);
+      map.get(loan.contactKey).push(loan);
+    }
+
+    const contacts = Array.from(map.entries())
+      .map(([key, groupLoans]) => {
+        const ordered = groupLoans.sort((a, b) => {
+          const sa = a.status === "SETTLED" ? 1 : 0;
+          const sb = b.status === "SETTLED" ? 1 : 0;
+          return sa - sb || a.daysLeft - b.daysLeft;
+        });
+        const primary = ordered[0];
+        const activeLoans = ordered.filter((l) => l.status !== "SETTLED");
+        const overdueCount = ordered.filter((l) => l.status === "OVERDUE").length;
+        const dueSoonCount = ordered.filter((l) => l.status === "DUE_SOON").length;
+        const overallStatus =
+          activeLoans.length === 0
+            ? "SETTLED"
+            : overdueCount > 0
+            ? "OVERDUE"
+            : dueSoonCount > 0
+            ? "DUE_SOON"
+            : "ACTIVE";
+        const firstChar = (primary.name.trim()[0] || "#").toUpperCase();
+        return {
+          contactKey: key,
+          name: primary.name,
+          phone: primary.phone || ordered.find((l) => l.phone)?.phone || "",
+          loans: ordered,
+          activeLoans,
+          loanCount: ordered.length,
+          activeLoanCount: activeLoans.length,
+          overdueCount,
+          dueSoonCount,
+          overallStatus,
+          soonestDueLoan: activeLoans[0] || ordered[0],
+          totalPrincipal: ordered.reduce((s, l) => s + l.principalAmount, 0),
+          totalPaid: ordered.reduce((s, l) => s + l.totalPaid, 0),
+          totalRemaining: ordered.reduce((s, l) => s + l.remainingBalance, 0),
+          groupHeader: /^[A-Z]$/.test(firstChar) ? firstChar : "#",
+        };
+      })
+      .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+
+    let totalLentOutPrincipal = 0;
+    let totalInterestAmount = 0;
+    let totalAmountWithInterest = 0;
+    let totalRemainingWithInterest = 0;
+    let totalCollected = 0;
+    let activeLoansCount = 0;
+    let overdueCount = 0;
+    let dueSoonCount = 0;
+    let settledCount = 0;
+
+    for (const s of summaries) {
+      totalCollected += s.totalPaid;
+      if (s.status !== "SETTLED") {
+        activeLoansCount++;
+        totalLentOutPrincipal += s.principalAmount;
+        totalInterestAmount += s.totalInterest;
+        totalAmountWithInterest += s.totalPayable;
+        totalRemainingWithInterest += s.remainingBalance;
+      }
+      if (s.status === "OVERDUE") overdueCount++;
+      else if (s.status === "DUE_SOON") dueSoonCount++;
+      else if (s.status === "SETTLED") settledCount++;
+    }
+
+    const portfolio = {
+      totalLentOutPrincipal,
+      totalInterestAmount,
+      totalAmountWithInterest,
+      totalRemainingWithInterest,
+      totalCollected,
+      activeBorrowersCount: contacts.filter((c) => c.activeLoanCount > 0).length,
+      activeLoansCount,
+      overdueCount,
+      dueSoonCount,
+      settledCount,
+    };
+
+    return { summaries, contacts, portfolio };
+  }
+
+  function buildContactMessage(contact) {
+    const currency = getCurrency();
+    if (contact.loanCount === 1) {
+      const l = contact.loans[0];
+      if (l.status === "SETTLED") {
+        return `Hi ${contact.name}, thank you! Your loan of ${formatMoney(l.totalPayable, currency)} is fully paid (Total paid: ${formatMoney(l.totalPaid, currency)}). No balance remaining.`;
+      }
+      return `Hi ${contact.name}, here is your loan update:\nTotal paid: ${formatMoney(l.totalPaid, currency)}\nRemaining balance: ${formatMoney(l.remainingBalance, currency)}\nStatus: ${formatDaysLeftShort(l)} (Due date: ${formatDate(l.dueDay)})\nThank you!`;
+    }
+    if (contact.activeLoans.length === 0) {
+      return `Hi ${contact.name}, thank you! All ${contact.loanCount} of your loans are fully settled (Total paid: ${formatMoney(contact.totalPaid, currency)}).`;
+    }
+    const lines = [`Hi ${contact.name}, here is your summary for ${contact.activeLoans.length} active loan(s):`];
+    contact.activeLoans.forEach((l, idx) => {
+      lines.push(`Loan ${idx + 1}: Remaining ${formatMoney(l.remainingBalance, currency)} • ${formatDaysLeftShort(l)}`);
+    });
+    lines.push(`Total paid: ${formatMoney(contact.totalPaid, currency)}`);
+    lines.push(`Total remaining: ${formatMoney(contact.totalRemaining, currency)}`);
+    lines.push("Thank you!");
+    return lines.join("\n");
+  }
+
+  function openContactMessage(contact) {
+    const body = buildContactMessage(contact);
+    const phone = (contact.phone || "").trim();
+    if (phone) {
+      const sep = /iPad|iPhone|iPod/.test(navigator.userAgent) ? "&" : "?";
+      window.location.href = `sms:${encodeURIComponent(phone)}${sep}body=${encodeURIComponent(body)}`;
+    } else if (navigator.share) {
+      navigator.share({ text: body }).catch(() => {});
+    } else if (navigator.clipboard) {
+      navigator.clipboard.writeText(body).then(() => showToast("Update message copied!"));
+    }
+  }
+
+  // --- Rendering ---
+  function render() {
+    els.offlineBanner.classList.toggle("hidden", state.online);
+    const showNav = state.screen === "home" || state.screen === "calculator";
+    els.bottomNav.classList.toggle("hidden", !showNav);
+    els.fabAdd.classList.toggle("hidden", state.screen !== "home");
+    els.navHome.classList.toggle("active", state.screen === "home");
+    els.navCalc.classList.toggle("active", state.screen === "calculator");
+
+    if (state.screen === "home") renderHome();
+    else if (state.screen === "detail") renderDetail();
+    else if (state.screen === "addEdit") renderAddEdit();
+    else if (state.screen === "calculator") renderCalculator();
+  }
+
+  function renderHome() {
+    const { summaries, contacts, portfolio } = computeData();
+    const currency = getCurrency();
+    const urgentLoans = summaries
+      .filter((l) => l.status === "OVERDUE" || (l.status !== "SETTLED" && l.daysLeft <= 30))
+      .sort((a, b) => a.daysLeft - b.daysLeft);
+    const hasOverdue = urgentLoans.some((l) => l.status === "OVERDUE");
+    const overdueOnly = urgentLoans.filter((l) => l.status === "OVERDUE").length;
+    const dueSoonOnly = urgentLoans.length - overdueOnly;
+
+    const q = state.search.trim().toLowerCase();
+    const filtered = contacts.filter((c) => {
+      const matchFilter =
+        state.filter === "ALL" ||
+        (state.filter === "ACTIVE" && c.loans.some((l) => l.status === "ACTIVE")) ||
+        (state.filter === "DUE_SOON" && c.dueSoonCount > 0) ||
+        (state.filter === "OVERDUE" && c.overdueCount > 0) ||
+        (state.filter === "SETTLED" && c.activeLoanCount === 0);
+      const matchQuery = !q || c.name.toLowerCase().includes(q) || c.phone.toLowerCase().includes(q);
+      return matchFilter && matchQuery;
+    });
+
+    const groups = new Map();
+    for (const c of filtered) {
+      if (!groups.has(c.groupHeader)) groups.set(c.groupHeader, []);
+      groups.get(c.groupHeader).push(c);
+    }
+
+    let html = `
+      <header class="top-header">
+        <div>
+          <h1>LendBook</h1>
+          <div class="subtitle">Personal Lending Contacts</div>
+        </div>
+        <div class="header-actions">
+          <button type="button" id="btn-currency" class="pill-btn" aria-label="Change currency">
+            ${escapeHtml(currency.code)}
+          </button>
+        </div>
+      </header>
+
+      <section class="hero-card" aria-label="Portfolio summary">
+        <div class="hero-top">
+          <div class="hero-label">Remaining Balance (with Interest)</div>
+          ${portfolio.overdueCount > 0 ? `<span class="overdue-chip">${portfolio.overdueCount} Overdue</span>` : ""}
+        </div>
+        <div class="hero-amount">${escapeHtml(formatMoney(portfolio.totalRemainingWithInterest, currency))}</div>
+        <div class="hero-divider"></div>
+        <div class="hero-grid">
+          <div class="metric-item">
+            <div class="metric-label">Lent Out Money</div>
+            <div class="metric-value">${escapeHtml(formatMoney(portfolio.totalLentOutPrincipal, currency))}</div>
+          </div>
+          <div class="metric-item end">
+            <div class="metric-label">Interest</div>
+            <div class="metric-value gold">${escapeHtml(formatMoney(portfolio.totalInterestAmount, currency))}</div>
+          </div>
+          <div class="metric-item">
+            <div class="metric-label">Total Amount</div>
+            <div class="metric-value">${escapeHtml(formatMoney(portfolio.totalAmountWithInterest, currency))}</div>
+          </div>
+          <div class="metric-item end">
+            <div class="metric-label">Collected Amount</div>
+            <div class="metric-value mint">${escapeHtml(formatMoney(portfolio.totalCollected, currency))}</div>
+          </div>
+        </div>
+        <div class="hero-footer">
+          <span>${portfolio.activeBorrowersCount} active ${portfolio.activeBorrowersCount === 1 ? "borrower" : "borrowers"} • ${portfolio.activeLoansCount} active ${portfolio.activeLoansCount === 1 ? "loan" : "loans"}</span>
+          <span>${portfolio.settledCount} settled</span>
+        </div>
+      </section>
+    `;
+
+    if (urgentLoans.length > 0 && !state.bannerDismissed) {
+      const mostUrgent = urgentLoans[0];
+      const totalDue = urgentLoans.reduce((s, l) => s + l.remainingBalance, 0);
+      const title =
+        overdueOnly > 0 && dueSoonOnly > 0
+          ? `${overdueOnly} overdue • ${dueSoonOnly} due soon`
+          : overdueOnly === 1
+          ? "1 loan is overdue"
+          : overdueOnly > 1
+          ? `${overdueOnly} loans are overdue`
+          : dueSoonOnly === 1
+          ? "1 loan approaching due date"
+          : `${dueSoonOnly} loans approaching due date`;
+      html += `
+        <section class="reminder-banner ${hasOverdue ? "overdue" : "due-soon"}">
+          <div class="reminder-top">
+            <div>
+              <div class="reminder-title">${escapeHtml(title)}</div>
+              <div class="reminder-sub">${escapeHtml(mostUrgent.name)} (${escapeHtml(formatDaysLeftShort(mostUrgent))}) • ${escapeHtml(formatMoney(totalDue, currency))} due</div>
+            </div>
+            <button type="button" id="btn-dismiss-banner" class="icon-btn-sm" aria-label="Dismiss reminder banner">✕</button>
+          </div>
+          <div class="reminder-actions">
+            <button type="button" id="btn-review-urgent" class="btn-reminder-primary">${hasOverdue ? "View Overdue" : "View Due Soon"}</button>
+          </div>
+        </section>
+      `;
+    }
+
+    if (contacts.length > 0) {
+      html += `
+        <div class="search-box">
+          <span aria-hidden="true">⌕</span>
+          <input id="search-input" type="search" placeholder="Search name or phone…" value="${escapeHtml(state.search)}" aria-label="Search borrowers" />
+          ${state.search ? `<button type="button" id="btn-clear-search" class="icon-btn-sm" aria-label="Clear search">✕</button>` : ""}
+        </div>
+        <div class="chips-row">
+          ${[
+            ["ALL", `All (${contacts.length})`],
+            ["ACTIVE", "Active"],
+            ["DUE_SOON", `Due Soon (${portfolio.dueSoonCount})`],
+            ["OVERDUE", `Overdue (${portfolio.overdueCount})`],
+            ["SETTLED", `Settled (${portfolio.settledCount})`],
+          ]
+            .map(
+              ([val, label]) =>
+                `<button type="button" class="chip ${state.filter === val ? "selected" : ""}" data-filter="${val}">${escapeHtml(label)}</button>`
+            )
+            .join("")}
+        </div>
+      `;
+    }
+
+    if (contacts.length === 0) {
+      html += `
+        <div class="empty-state">
+          <img src="./icons/empty-ledger.jpg" alt="Open lending notebook" />
+          <h2>No borrowers yet</h2>
+          <p>Add someone who borrowed money to track their interest rate, fixed tenure, days left, and payments.</p>
+          <button type="button" id="btn-empty-add" class="btn-primary" style="max-width:240px;margin:0 auto;">+ Add Borrower</button>
+        </div>
+      `;
+    } else if (filtered.length === 0) {
+      html += `
+        <div class="empty-state">
+          <h2>No matching contacts</h2>
+          <p>Try a different name, phone number, or status filter.</p>
+          <button type="button" id="btn-reset-filters" class="btn-outline">Show All Borrowers</button>
+        </div>
+      `;
+    } else {
+      for (const [letter, list] of groups.entries()) {
+        html += `<div class="group-letter">${escapeHtml(letter)}</div><div class="card">`;
+        for (const c of list) {
+          const [bg, fg] = avatarColors(c.name);
+          const initial = (c.name.trim()[0] || "?").toUpperCase();
+          const statusCls =
+            c.overallStatus === "OVERDUE"
+              ? "overdue"
+              : c.overallStatus === "DUE_SOON"
+              ? "due-soon"
+              : c.overallStatus === "SETTLED"
+              ? "settled"
+              : "";
+          const subText =
+            c.overallStatus === "SETTLED"
+              ? "Paid in full"
+              : `${formatDaysLeftShort(c.soonestDueLoan)} • ${c.activeLoanCount > 1 ? `${c.activeLoanCount} active` : formatRate(c.soonestDueLoan.annualInterestRate)}`;
+          html += `
+            <div class="contact-row" data-contact="${escapeHtml(c.contactKey)}">
+              <div class="avatar" style="background:${bg};color:${fg}">${escapeHtml(initial)}</div>
+              <div class="contact-info">
+                <div class="contact-name-row">
+                  <span class="contact-name">${escapeHtml(c.name)}</span>
+                  ${c.loanCount > 1 ? `<span class="loan-count-badge">${c.loanCount} loans</span>` : ""}
+                </div>
+                <div class="contact-sub ${statusCls}">${escapeHtml(subText)}</div>
+              </div>
+              <div class="contact-right">
+                <div class="contact-amount">${escapeHtml(formatMoney(c.totalRemaining, currency))}</div>
+                <div class="contact-amount-sub">remaining</div>
+              </div>
+              <button type="button" class="icon-btn" data-msg="${escapeHtml(c.contactKey)}" aria-label="Message ${escapeHtml(c.name)}">💬</button>
+            </div>
+          `;
+        }
+        html += `</div>`;
+      }
+    }
+
+    els.screenRoot.innerHTML = html;
+
+    document.getElementById("btn-currency")?.addEventListener("click", openCurrencyModal);
+    document.getElementById("btn-dismiss-banner")?.addEventListener("click", () => {
+      state.bannerDismissed = true;
+      render();
+    });
+    document.getElementById("btn-review-urgent")?.addEventListener("click", () => {
+      state.filter = hasOverdue ? "OVERDUE" : "DUE_SOON";
+      render();
+    });
+    const searchInput = document.getElementById("search-input");
+    if (searchInput) {
+      searchInput.addEventListener("input", (e) => {
+        state.search = e.target.value;
+        render();
+        const next = document.getElementById("search-input");
+        if (next) {
+          next.focus();
+          next.setSelectionRange(state.search.length, state.search.length);
+        }
+      });
+    }
+    document.getElementById("btn-clear-search")?.addEventListener("click", () => {
+      state.search = "";
+      render();
+    });
+    document.getElementById("btn-empty-add")?.addEventListener("click", () => openAddEdit(null, null));
+    document.getElementById("btn-reset-filters")?.addEventListener("click", () => {
+      state.search = "";
+      state.filter = "ALL";
+      render();
+    });
+    els.screenRoot.querySelectorAll("[data-filter]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        state.filter = btn.dataset.filter;
+        render();
+      })
+    );
+    els.screenRoot.querySelectorAll("[data-msg]").forEach((btn) =>
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const target = contacts.find((c) => c.contactKey === btn.dataset.msg);
+        if (target) openContactMessage(target);
+      })
+    );
+    els.screenRoot.querySelectorAll("[data-contact]").forEach((row) =>
+      row.addEventListener("click", () => {
+        state.selectedContactKey = row.dataset.contact;
+        state.selectedLoanId = null;
+        state.screen = "detail";
+        render();
+        window.scrollTo(0, 0);
+      })
+    );
+  }
+
+  function renderDetail() {
+    const { contacts } = computeData();
+    const contact = contacts.find((c) => c.contactKey === state.selectedContactKey);
+    if (!contact) {
+      state.screen = "home";
+      render();
+      return;
+    }
+    const loan = contact.loans.find((l) => l.id === state.selectedLoanId) || contact.soonestDueLoan;
+    const currency = getCurrency();
+    const [bg, fg] = avatarColors(contact.name);
+    const initial = (contact.name.trim()[0] || "?").toUpperCase();
+    const statusLabel = { ACTIVE: "Active", DUE_SOON: "Due Soon", OVERDUE: "Overdue", SETTLED: "Settled" }[
+      contact.overallStatus
+    ];
+
+    let html = `
+      <div class="subpage-bar">
+        <div class="subpage-left">
+          <button type="button" id="btn-back" class="icon-btn" aria-label="Back">←</button>
+          <h2 class="subpage-title">${contact.loanCount > 1 ? "Contact Loans" : "Borrower Details"}</h2>
+        </div>
+        <div>
+          <button type="button" id="btn-edit-loan" class="icon-btn" aria-label="Edit loan">✎</button>
+          <button type="button" id="btn-delete-loan" class="icon-btn danger" aria-label="Delete loan">🗑</button>
+        </div>
+      </div>
+
+      <div class="card detail-hero">
+        <div class="avatar lg" style="background:${bg};color:${fg}">${escapeHtml(initial)}</div>
+        <div class="detail-name">${escapeHtml(contact.name)}</div>
+        ${contact.phone ? `<div class="detail-phone">${escapeHtml(contact.phone)}</div>` : ""}
+        <span class="status-badge ${contact.overallStatus}">${statusLabel}</span>
+        <div class="detail-actions">
+          ${contact.phone ? `<a class="btn-outline" href="tel:${encodeURIComponent(contact.phone)}" style="text-decoration:none;">📞 Call</a>` : ""}
+          <button type="button" id="btn-detail-msg" class="btn-outline">💬 Send Update</button>
+          <button type="button" id="btn-add-another" class="btn-outline">+ Add Loan</button>
+        </div>
+      </div>
+    `;
+
+    if (contact.loanCount > 1) {
+      html += `
+        <div class="combined-strip">
+          <div>
+            <div class="term-label">Total Remaining</div>
+            <div class="combined-val">${escapeHtml(formatMoney(contact.totalRemaining, currency))}</div>
+          </div>
+          <div style="text-align:center;">
+            <div class="term-label">Total Paid</div>
+            <div class="combined-val" style="color:var(--settled-fg);">${escapeHtml(formatMoney(contact.totalPaid, currency))}</div>
+          </div>
+          <div style="text-align:right;">
+            <div class="combined-val" style="color:var(--emerald-primary);">${contact.loanCount} Loans</div>
+            <div class="term-label">${contact.activeLoanCount} active</div>
+          </div>
+        </div>
+        <div class="chips-row">
+          ${contact.loans
+            .map(
+              (l, idx) =>
+                `<button type="button" class="chip ${l.id === loan.id ? "selected" : ""}" data-select-loan="${l.id}">Loan #${idx + 1} • ${escapeHtml(formatMoney(l.principalAmount, currency))}</button>`
+            )
+            .join("")}
+        </div>
+      `;
+    }
+
+    html += `
+      <div class="card card-padded">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;">
+          <div>
+            <div class="term-label">${loan.status === "SETTLED" ? "Loan Settled" : "Remaining Balance"}</div>
+            <div style="font-size:32px;font-weight:800;line-height:1.15;color:${loan.status === "SETTLED" ? "var(--settled-fg)" : "var(--ink)"};">${escapeHtml(formatMoney(loan.remainingBalance, currency))}</div>
+          </div>
+          <div style="text-align:right;">
+            <div class="term-label">Paid so far</div>
+            <div style="font-size:16px;font-weight:800;color:var(--settled-fg);">${escapeHtml(formatMoney(loan.totalPaid, currency))}</div>
+          </div>
+        </div>
+        <div class="progress-track"><div class="progress-fill" style="width:${Math.round(loan.repaymentProgress * 100)}%"></div></div>
+        <div class="progress-meta">
+          <span>${Math.round(loan.repaymentProgress * 100)}% repaid</span>
+          <span>of ${escapeHtml(formatMoney(loan.totalPayable, currency))}</span>
+        </div>
+        ${
+          loan.interestMode === "REDUCING" && loan.interestSaved >= 1
+            ? `<div class="savings-pill">Early payments saved ${escapeHtml(formatMoney(loan.interestSaved, currency))} in interest</div>`
+            : ""
+        }
+        <div style="margin-top:16px;">
+          <button type="button" id="btn-record-payment" class="btn-primary" ${!state.online ? "disabled" : ""}>+ Record Payment</button>
+        </div>
+      </div>
+
+      <div class="countdown-card ${loan.status}">
+        <div class="countdown-big">${loan.status === "SETTLED" ? "Completed" : escapeHtml(formatDaysLeftShort(loan))}</div>
+        <div class="countdown-sub">Flexible payments anytime within fixed ${escapeHtml(formatTenure(loan.tenureMonths).toLowerCase())} tenure</div>
+        <div class="progress-track" style="background:rgba(255,255,255,0.5);"><div class="progress-fill" style="background:currentColor;width:${Math.round(loan.tenureProgress * 100)}%"></div></div>
+        <div class="progress-meta" style="color:inherit;opacity:0.9;">
+          <span>Lent ${escapeHtml(formatDate(loan.startDay))}</span>
+          <strong>Due ${escapeHtml(formatDate(loan.dueDay))}</strong>
+        </div>
+      </div>
+
+      <div class="terms-grid">
+        <div class="term-tile">
+          <div class="term-label">Principal Lent</div>
+          <div class="term-value">${escapeHtml(formatMoney(loan.principalAmount, currency))}</div>
+          <div class="term-sub">Original amount</div>
+        </div>
+        <div class="term-tile">
+          <div class="term-label">Interest Rate</div>
+          <div class="term-value">${escapeHtml(formatRate(loan.annualInterestRate))}</div>
+          <div class="term-sub">+${escapeHtml(formatMoney(loan.totalInterest, currency))} ${loan.interestType === "COMPOUND" ? "compound" : "simple"} • ${loan.interestMode === "REDUCING" ? "reducing" : "fixed"}</div>
+        </div>
+        <div class="term-tile">
+          <div class="term-label">Fixed Tenure</div>
+          <div class="term-value">${escapeHtml(formatTenure(loan.tenureMonths))}</div>
+          <div class="term-sub">${loan.totalDays} total days</div>
+        </div>
+        <div class="term-tile">
+          <div class="term-label">Total Payable</div>
+          <div class="term-value">${escapeHtml(formatMoney(loan.totalPayable, currency))}</div>
+          <div class="term-sub">Principal + interest</div>
+        </div>
+      </div>
+    `;
+
+    if (loan.notes) {
+      html += `<div class="card card-padded"><div class="term-label">Loan Notes</div><div style="margin-top:4px;font-size:15px;">${escapeHtml(loan.notes)}</div></div>`;
+    }
+
+    html += `<div style="display:flex;justify-content:space-between;align-items:center;margin:14px 4px 8px;"><strong>Payment Noter & History</strong><span class="term-label">${loan.paymentsDesc.length} ${loan.paymentsDesc.length === 1 ? "entry" : "entries"}</span></div>`;
+
+    if (loan.paymentsDesc.length === 0) {
+      html += `<div class="card card-padded" style="text-align:center;color:var(--ink-muted);font-size:14px;">No payments recorded yet. Tap Record Payment whenever they pay.</div>`;
+    } else {
+      for (const p of loan.paymentsDesc) {
+        html += `
+          <div class="payment-row">
+            <div>
+              <div class="payment-amount">+ ${escapeHtml(formatMoney(p.amount, currency))}</div>
+              <div class="payment-meta">${escapeHtml(formatDate(p.dateMillis))}${p.note ? ` • ${escapeHtml(p.note)}` : ""}</div>
+            </div>
+            <button type="button" class="icon-btn" data-del-pay="${p.id}" aria-label="Delete payment">🗑</button>
+          </div>
+        `;
+      }
+    }
+
+    els.screenRoot.innerHTML = html;
+
+    document.getElementById("btn-back").addEventListener("click", () => {
+      state.screen = "home";
+      render();
+    });
+    document.getElementById("btn-detail-msg").addEventListener("click", () => openContactMessage(contact));
+    document.getElementById("btn-add-another").addEventListener("click", () => {
+      if (!requireOnlineForWrite()) return;
+      openAddEdit(null, { contactKey: contact.contactKey, name: contact.name, phone: contact.phone });
+    });
+    document.getElementById("btn-edit-loan").addEventListener("click", () => {
+      if (!requireOnlineForWrite()) return;
+      openAddEdit(loan.id, null);
+    });
+    document.getElementById("btn-delete-loan").addEventListener("click", () => {
+      if (!requireOnlineForWrite()) return;
+      openConfirmModal(
+        contact.loanCount > 1 ? "Delete This Loan?" : "Delete borrower?",
+        contact.loanCount > 1
+          ? `Delete this ${formatMoney(loan.principalAmount, currency)} loan for ${contact.name}? Their other loans will be kept.`
+          : `This will remove ${contact.name} and all recorded payment notes from this browser.`,
+        () => {
+          state.loans = state.loans.filter((l) => l.id !== loan.id);
+          saveLoans();
+          const remaining = state.loans.find((l) => l.contactKey === contact.contactKey);
+          if (remaining) {
+            state.selectedLoanId = remaining.id;
+          } else {
+            state.screen = "home";
+          }
+          showToast("Loan deleted");
+          render();
+        }
+      );
+    });
+    document.getElementById("btn-record-payment").addEventListener("click", () => {
+      if (!requireOnlineForWrite()) return;
+      openPaymentModal(loan);
+    });
+    els.screenRoot.querySelectorAll("[data-select-loan]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        state.selectedLoanId = Number(btn.dataset.selectLoan);
+        render();
+      })
+    );
+    els.screenRoot.querySelectorAll("[data-del-pay]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        if (!requireOnlineForWrite()) return;
+        const pid = Number(btn.dataset.delPay);
+        const target = loan.paymentsDesc.find((p) => p.id === pid);
+        if (!target) return;
+        openConfirmModal(
+          "Remove payment note?",
+          `Remove the ${formatMoney(target.amount, currency)} entry and recalculate the balance?`,
+          () => {
+            const rawLoan = state.loans.find((l) => l.id === loan.id);
+            if (rawLoan) {
+              rawLoan.payments = (rawLoan.payments || []).filter((p) => p.id !== pid);
+              saveLoans();
+              showToast("Payment removed");
+              render();
+            }
+          }
+        );
+      })
+    );
+  }
+
+  function openAddEdit(editingId, prefillContact) {
+    state.editingLoanId = editingId;
+    state.prefillContact = prefillContact;
+    state.screen = "addEdit";
+    render();
+    window.scrollTo(0, 0);
+  }
+
+  function renderAddEdit() {
+    const existing = state.editingLoanId ? state.loans.find((l) => l.id === state.editingLoanId) : null;
+    const prefill = state.prefillContact;
+    const lockContact = Boolean(prefill);
+    const currency = getCurrency();
+
+    const defaultName = existing?.name ?? prefill?.name ?? "";
+    const defaultPhone = existing?.phone ?? prefill?.phone ?? "";
+    const defaultPrincipal = existing ? String(existing.principalAmount) : "";
+    const defaultRate = existing ? String(existing.annualInterestRate) : "12";
+    const defaultType = existing?.interestType || "SIMPLE";
+    const defaultMode = existing?.interestMode || "FIXED";
+    const defaultTenure = existing ? String(existing.tenureMonths) : "12";
+    const defaultDate = existing ? msToIso(existing.startDateMillis) : todayIso();
+    const defaultNotes = existing?.notes || "";
+
+    els.screenRoot.innerHTML = `
+      <div class="subpage-bar">
+        <div class="subpage-left">
+          <button type="button" id="btn-form-back" class="icon-btn" aria-label="Back">←</button>
+          <h2 class="subpage-title">${existing ? "Edit Loan" : prefill ? "Add Another Loan" : "Add Borrower"}</h2>
+        </div>
+      </div>
+
+      <form id="loan-form" class="card card-padded">
+        <div class="field">
+          <label for="f-name">Borrower Name</label>
+          <input id="f-name" type="text" required value="${escapeHtml(defaultName)}" ${lockContact ? "disabled" : ""} placeholder="e.g. Ramesh Kumar" />
+        </div>
+        <div class="field">
+          <label for="f-phone">Phone Number (optional)</label>
+          <input id="f-phone" type="tel" value="${escapeHtml(defaultPhone)}" ${lockContact ? "disabled" : ""} placeholder="For quick Call & SMS updates" />
+        </div>
+        <div id="match-banner" class="link-banner hidden"></div>
+        <div class="field-row">
+          <div class="field">
+            <label for="f-principal">Amount Lent (${escapeHtml(currency.symbol.trim())})</label>
+            <input id="f-principal" type="number" step="0.01" min="1" required value="${escapeHtml(defaultPrincipal)}" placeholder="50000" />
+          </div>
+          <div class="field">
+            <label for="f-rate">Interest (% / yr)</label>
+            <input id="f-rate" type="number" step="0.1" min="0" required value="${escapeHtml(defaultRate)}" placeholder="12" />
+          </div>
+        </div>
+        <div class="field">
+          <label>Interest Type</label>
+          <div class="segmented">
+            <button type="button" class="seg-btn ${defaultType === "SIMPLE" ? "selected" : ""}" data-itype="SIMPLE">Simple Flat</button>
+            <button type="button" class="seg-btn ${defaultType === "COMPOUND" ? "selected" : ""}" data-itype="COMPOUND">Compound</button>
+          </div>
+        </div>
+        <div class="field">
+          <label>Calculation Mode</label>
+          <div class="segmented">
+            <button type="button" class="seg-btn ${defaultMode === "FIXED" ? "selected" : ""}" data-imode="FIXED">Fixed Tenure</button>
+            <button type="button" class="seg-btn ${defaultMode === "REDUCING" ? "selected" : ""}" data-imode="REDUCING">Reducing Balance</button>
+          </div>
+          <div id="mode-helper" class="helper-text"></div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="f-tenure">Tenure (Months)</label>
+            <input id="f-tenure" type="number" min="1" required value="${escapeHtml(defaultTenure)}" />
+          </div>
+          <div class="field">
+            <label for="f-start">Start Date</label>
+            <input id="f-start" type="date" required value="${escapeHtml(defaultDate)}" />
+          </div>
+        </div>
+        <div class="chips-row">
+          ${[3, 6, 12, 24, 36]
+            .map((m) => `<button type="button" class="chip" data-tenure="${m}">${formatTenure(m)}</button>`)
+            .join("")}
+        </div>
+        <div class="field" style="margin-top:8px;">
+          <label for="f-notes">Notes (optional)</label>
+          <input id="f-notes" type="text" value="${escapeHtml(defaultNotes)}" placeholder="Purpose or agreement note" />
+        </div>
+
+        <div id="live-preview" class="summary-box" style="background:var(--surface-container);box-shadow:none;"></div>
+
+        <button type="submit" class="btn-primary" ${!state.online ? "disabled" : ""}>${existing ? "Save Changes" : "Save Loan"}</button>
+      </form>
+    `;
+
+    let interestType = defaultType;
+    let interestMode = defaultMode;
+    let linkedKey = existing?.contactKey || prefill?.contactKey || null;
+
+    function updatePreview() {
+      const p = parseFloat(document.getElementById("f-principal").value) || 0;
+      const r = parseFloat(document.getElementById("f-rate").value) || 0;
+      const m = parseInt(document.getElementById("f-tenure").value, 10) || 12;
+      const interest = computeInterest(p, r, m, interestType);
+      document.getElementById("mode-helper").textContent =
+        interestMode === "REDUCING"
+          ? "Early payments lower the remaining unpaid interest."
+          : "Interest stays fixed across the full agreed tenure.";
+      document.getElementById("live-preview").innerHTML = `
+        <div class="summary-row"><span>Principal</span><strong>${escapeHtml(formatMoney(p, currency))}</strong></div>
+        <div class="summary-row"><span>Est. ${interestType === "COMPOUND" ? "Compound" : "Simple"} (${interestMode === "REDUCING" ? "Reducing" : "Fixed"})</span><strong>${escapeHtml(formatMoney(interest, currency))}</strong></div>
+        <div class="summary-row total"><span>Total Payable</span><span>${escapeHtml(formatMoney(p + interest, currency))}</span></div>
+      `;
+    }
+
+    updatePreview();
+
+    document.getElementById("btn-form-back").addEventListener("click", () => {
+      state.screen = prefill || existing ? "detail" : "home";
+      render();
+    });
+    ["f-principal", "f-rate", "f-tenure"].forEach((id) =>
+      document.getElementById(id).addEventListener("input", updatePreview)
+    );
+    els.screenRoot.querySelectorAll("[data-itype]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        interestType = btn.dataset.itype;
+        els.screenRoot.querySelectorAll("[data-itype]").forEach((b) => b.classList.toggle("selected", b === btn));
+        updatePreview();
+      })
+    );
+    els.screenRoot.querySelectorAll("[data-imode]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        interestMode = btn.dataset.imode;
+        els.screenRoot.querySelectorAll("[data-imode]").forEach((b) => b.classList.toggle("selected", b === btn));
+        updatePreview();
+      })
+    );
+    els.screenRoot.querySelectorAll("[data-tenure]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        document.getElementById("f-tenure").value = btn.dataset.tenure;
+        updatePreview();
+      })
+    );
+
+    document.getElementById("loan-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (!requireOnlineForWrite()) return;
+      const name = (document.getElementById("f-name").value || "").trim();
+      const phone = (document.getElementById("f-phone").value || "").trim();
+      const principal = parseFloat(document.getElementById("f-principal").value);
+      const rate = Math.max(0, parseFloat(document.getElementById("f-rate").value) || 0);
+      const tenure = Math.max(1, parseInt(document.getElementById("f-tenure").value, 10) || 12);
+      const startMs = isoToMs(document.getElementById("f-start").value);
+      const notes = (document.getElementById("f-notes").value || "").trim();
+
+      if (!name || !principal || principal <= 0) {
+        showToast("Please enter a name and valid amount.");
+        return;
+      }
+
+      const key = linkedKey || contactKeyOf(name, phone);
+      if (existing) {
+        Object.assign(existing, {
+          name,
+          phone,
+          contactKey: key,
+          principalAmount: principal,
+          annualInterestRate: rate,
+          interestType,
+          interestMode,
+          tenureMonths: tenure,
+          startDateMillis: startMs,
+          notes,
+        });
+        state.selectedContactKey = key;
+        state.selectedLoanId = existing.id;
+      } else {
+        const newLoan = {
+          id: Date.now(),
+          contactKey: key,
+          name,
+          phone,
+          principalAmount: principal,
+          annualInterestRate: rate,
+          interestType,
+          interestMode,
+          tenureMonths: tenure,
+          startDateMillis: startMs,
+          notes,
+          payments: [],
+        };
+        state.loans.push(newLoan);
+        state.selectedContactKey = key;
+        state.selectedLoanId = newLoan.id;
+      }
+      saveLoans();
+      state.screen = "detail";
+      showToast(existing ? "Loan updated" : "Loan saved");
+      render();
+    });
+  }
+
+  function renderCalculator() {
+    const currency = getCurrency();
+    const c = state.calc;
+
+    els.screenRoot.innerHTML = `
+      <header class="top-header">
+        <div>
+          <h1>Calculator</h1>
+          <div class="subtitle">Simple & Compound Interest</div>
+        </div>
+        <button type="button" id="btn-calc-currency" class="pill-btn">${escapeHtml(currency.code)}</button>
+      </header>
+
+      <div class="card card-padded">
+        <div class="field">
+          <label>Interest Type</label>
+          <div class="segmented">
+            <button type="button" class="seg-btn ${c.interestType === "SIMPLE" ? "selected" : ""}" data-ctype="SIMPLE">Simple Flat</button>
+            <button type="button" class="seg-btn ${c.interestType === "COMPOUND" ? "selected" : ""}" data-ctype="COMPOUND">Compound</button>
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="c-principal">Amount Lent (${escapeHtml(currency.symbol.trim())})</label>
+            <input id="c-principal" type="number" step="0.01" min="0" value="${escapeHtml(c.principal)}" />
+          </div>
+          <div class="field">
+            <label for="c-rate">Interest (% / yr)</label>
+            <input id="c-rate" type="number" step="0.1" min="0" value="${escapeHtml(c.rate)}" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="c-tenure">Tenure (Months)</label>
+          <input id="c-tenure" type="number" min="1" value="${escapeHtml(c.tenureMonths)}" />
+        </div>
+        <div class="chips-row">
+          ${[3, 6, 12, 24, 36]
+            .map((m) => `<button type="button" class="chip" data-ctenure="${m}">${formatTenure(m)}</button>`)
+            .join("")}
+        </div>
+      </div>
+
+      <div class="card card-padded">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+          <strong>Custom Payments Made</strong>
+          <div style="display:flex;gap:6px;">
+            <button type="button" id="btn-calc-clear" class="chip">Clear</button>
+            <button type="button" id="btn-calc-add" class="chip selected">+ Add Payment</button>
+          </div>
+        </div>
+        <div id="calc-payments-list"></div>
+      </div>
+
+      <div id="calc-summary" class="summary-box"></div>
+    `;
+
+    function updateCalcSummary() {
+      const p = parseFloat(c.principal) || 0;
+      const r = parseFloat(c.rate) || 0;
+      const m = Math.max(1, parseInt(c.tenureMonths, 10) || 1);
+      const interest = computeInterest(p, r, m, c.interestType);
+      const total = p + interest;
+      const paid = c.payments.reduce((s, item) => s + (parseFloat(item.amount) || 0), 0);
+      const remaining = Math.max(0, total - paid);
+
+      document.getElementById("calc-summary").innerHTML = `
+        <div style="font-weight:800;margin-bottom:8px;">Simple Summary</div>
+        <div class="summary-row"><span>Amount Lent</span><strong>${escapeHtml(formatMoney(p, currency))}</strong></div>
+        <div class="summary-row"><span>Interest (${c.interestType === "COMPOUND" ? "Compound" : "Simple Flat"})</span><strong style="color:var(--due-soon-fg);">${escapeHtml(formatMoney(interest, currency))}</strong></div>
+        <div class="summary-row"><span>Total (Lent + Interest)</span><strong>${escapeHtml(formatMoney(total, currency))}</strong></div>
+        <div class="summary-row"><span>Paid Amounts (${c.payments.length})</span><strong style="color:var(--settled-fg);">- ${escapeHtml(formatMoney(paid, currency))}</strong></div>
+        <div class="summary-row total"><span>Total Amount to be Paid</span><span style="color:var(--emerald-primary);">${escapeHtml(formatMoney(remaining, currency))}</span></div>
+      `;
+    }
+
+    function renderPaymentInputs() {
+      const list = document.getElementById("calc-payments-list");
+      if (c.payments.length === 0) {
+        list.innerHTML = `<div class="helper-text">No custom payments added.</div>`;
+        return;
+      }
+      list.innerHTML = c.payments
+        .map(
+          (item) => `
+          <div class="custom-payment-row">
+            <input type="text" data-cp-label="${item.id}" value="${escapeHtml(item.label)}" placeholder="Label" />
+            <input type="number" step="0.01" min="0" data-cp-amt="${item.id}" value="${escapeHtml(item.amount)}" placeholder="Amount" />
+            <button type="button" class="icon-btn danger" data-cp-del="${item.id}" aria-label="Remove payment">✕</button>
+          </div>`
+        )
+        .join("");
+
+      list.querySelectorAll("[data-cp-label]").forEach((inp) =>
+        inp.addEventListener("input", () => {
+          const item = c.payments.find((x) => x.id === Number(inp.dataset.cpLabel));
+          if (item) item.label = inp.value;
+        })
+      );
+      list.querySelectorAll("[data-cp-amt]").forEach((inp) =>
+        inp.addEventListener("input", () => {
+          const item = c.payments.find((x) => x.id === Number(inp.dataset.cpAmt));
+          if (item) {
+            item.amount = inp.value;
+            updateCalcSummary();
+          }
+        })
+      );
+      list.querySelectorAll("[data-cp-del]").forEach((btn) =>
+        btn.addEventListener("click", () => {
+          c.payments = c.payments.filter((x) => x.id !== Number(btn.dataset.cpDel));
+          renderPaymentInputs();
+          updateCalcSummary();
+        })
+      );
+    }
+
+    renderPaymentInputs();
+    updateCalcSummary();
+
+    document.getElementById("btn-calc-currency").addEventListener("click", openCurrencyModal);
+    document.getElementById("c-principal").addEventListener("input", (e) => {
+      c.principal = e.target.value;
+      updateCalcSummary();
+    });
+    document.getElementById("c-rate").addEventListener("input", (e) => {
+      c.rate = e.target.value;
+      updateCalcSummary();
+    });
+    document.getElementById("c-tenure").addEventListener("input", (e) => {
+      c.tenureMonths = e.target.value;
+      updateCalcSummary();
+    });
+    els.screenRoot.querySelectorAll("[data-ctype]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        c.interestType = btn.dataset.ctype;
+        els.screenRoot.querySelectorAll("[data-ctype]").forEach((b) => b.classList.toggle("selected", b === btn));
+        updateCalcSummary();
+      })
+    );
+    els.screenRoot.querySelectorAll("[data-ctenure]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        c.tenureMonths = btn.dataset.ctenure;
+        document.getElementById("c-tenure").value = c.tenureMonths;
+        updateCalcSummary();
+      })
+    );
+    document.getElementById("btn-calc-add").addEventListener("click", () => {
+      const nextId = Date.now();
+      c.payments.push({ id: nextId, amount: "", label: `Payment ${c.payments.length + 1}` });
+      renderPaymentInputs();
+      updateCalcSummary();
+    });
+    document.getElementById("btn-calc-clear").addEventListener("click", () => {
+      c.payments = [];
+      renderPaymentInputs();
+      updateCalcSummary();
+    });
+  }
+
+  // --- Modals ---
+  function closeModal() {
+    els.modalRoot.classList.add("hidden");
+    els.modalRoot.innerHTML = "";
+  }
+
+  function openPaymentModal(loan) {
+    const currency = getCurrency();
+    const half = Math.round(loan.remainingBalance / 2);
+    els.modalRoot.classList.remove("hidden");
+    els.modalRoot.innerHTML = `
+      <div class="modal-sheet">
+        <h3 class="modal-title">Record Payment</h3>
+        <p class="modal-desc">From ${escapeHtml(loan.name)} • Remaining ${escapeHtml(formatMoney(loan.remainingBalance, currency))}</p>
+        <div class="field">
+          <label for="p-amt">Amount Received (${escapeHtml(currency.symbol.trim())})</label>
+          <input id="p-amt" type="number" step="0.01" min="0.01" placeholder="Enter amount" />
+        </div>
+        <div class="chips-row">
+          ${loan.remainingBalance > 0.01 ? `<button type="button" class="chip" data-q="${loan.remainingBalance.toFixed(2)}">Full Balance</button>` : ""}
+          ${loan.remainingBalance >= 200 ? `<button type="button" class="chip" data-q="${half}">Half (${escapeHtml(formatMoney(half, currency))})</button>` : ""}
+          <button type="button" class="chip" data-q="1000">${escapeHtml(formatMoney(1000, currency))}</button>
+          <button type="button" class="chip" data-q="5000">${escapeHtml(formatMoney(5000, currency))}</button>
+        </div>
+        <div class="field">
+          <label for="p-date">Payment Date</label>
+          <input id="p-date" type="date" value="${todayIso()}" />
+        </div>
+        <div class="field">
+          <label for="p-note">Payment Note (optional)</label>
+          <input id="p-note" type="text" placeholder="e.g., Cash, UPI transfer" />
+        </div>
+        <div style="display:flex;gap:10px;">
+          <button type="button" id="p-cancel" class="btn-outline" style="flex:1;">Cancel</button>
+          <button type="button" id="p-save" class="btn-primary" style="flex:2;">Save Payment</button>
+        </div>
+      </div>
+    `;
+
+    els.modalRoot.querySelectorAll("[data-q]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        document.getElementById("p-amt").value = btn.dataset.q;
+      })
+    );
+    document.getElementById("p-cancel").addEventListener("click", closeModal);
+    document.getElementById("p-save").addEventListener("click", () => {
+      if (!requireOnlineForWrite()) return;
+      const amt = parseFloat(document.getElementById("p-amt").value);
+      if (!amt || amt <= 0) {
+        showToast("Enter an amount greater than 0");
+        return;
+      }
+      const rawLoan = state.loans.find((l) => l.id === loan.id);
+      if (rawLoan) {
+        rawLoan.payments = rawLoan.payments || [];
+        rawLoan.payments.push({
+          id: Date.now(),
+          amount: amt,
+          dateMillis: isoToMs(document.getElementById("p-date").value),
+          note: (document.getElementById("p-note").value || "").trim(),
+        });
+        saveLoans();
+        closeModal();
+        showToast("Payment recorded");
+        render();
+      }
+    });
+  }
+
+  function openCurrencyModal() {
+    els.modalRoot.classList.remove("hidden");
+    els.modalRoot.innerHTML = `
+      <div class="modal-sheet">
+        <h3 class="modal-title">Select Currency</h3>
+        <p class="modal-desc">Choose the currency symbol displayed across LendBook.</p>
+        ${CURRENCIES.map(
+          (cur) => `
+          <button type="button" class="currency-option ${cur.code === state.prefs.currency ? "selected" : ""}" data-cur="${cur.code}">
+            <span>${escapeHtml(cur.name)}</span>
+            <strong>${escapeHtml(cur.symbol.trim())} (${cur.code})</strong>
+          </button>`
+        ).join("")}
+        <button type="button" id="cur-close" class="btn-outline" style="width:100%;margin-top:8px;">Close</button>
+      </div>
+    `;
+    els.modalRoot.querySelectorAll("[data-cur]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        state.prefs.currency = btn.dataset.cur;
+        savePrefs();
+        closeModal();
+        render();
+      })
+    );
+    document.getElementById("cur-close").addEventListener("click", closeModal);
+  }
+
+  function openConfirmModal(title, desc, onConfirm) {
+    els.modalRoot.classList.remove("hidden");
+    els.modalRoot.innerHTML = `
+      <div class="modal-sheet">
+        <h3 class="modal-title">${escapeHtml(title)}</h3>
+        <p class="modal-desc">${escapeHtml(desc)}</p>
+        <div style="display:flex;gap:10px;">
+          <button type="button" id="cm-cancel" class="btn-outline" style="flex:1;">Cancel</button>
+          <button type="button" id="cm-ok" class="btn-primary" style="flex:1;background:var(--danger);">Delete</button>
+        </div>
+      </div>
+    `;
+    document.getElementById("cm-cancel").addEventListener("click", closeModal);
+    document.getElementById("cm-ok").addEventListener("click", () => {
+      closeModal();
+      onConfirm();
+    });
+  }
+
+  function openIosInstallGuide() {
+    els.modalRoot.classList.remove("hidden");
+    els.modalRoot.innerHTML = `
+      <div class="modal-sheet">
+        <h3 class="modal-title">Add LendBook to Home Screen</h3>
+        <p class="modal-desc">Install LendBook as a full-screen app on iPhone or iPad:</p>
+        <ol style="padding-left:20px;line-height:1.7;font-size:15px;margin:0 0 18px;">
+          <li>Tap the <strong>Share</strong> icon in Safari's bottom bar.</li>
+          <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
+          <li>Tap <strong>Add</strong> in the top-right corner.</li>
+        </ol>
+        <button type="button" id="ios-close" class="btn-primary">Got it</button>
+      </div>
+    `;
+    document.getElementById("ios-close").addEventListener("click", closeModal);
+  }
+
+  // --- Wire Shell Events ---
+  els.modalRoot.addEventListener("click", (e) => {
+    if (e.target === els.modalRoot) closeModal();
+  });
+  els.navHome.addEventListener("click", () => {
+    state.screen = "home";
+    render();
+  });
+  els.navCalc.addEventListener("click", () => {
+    state.screen = "calculator";
+    render();
+  });
+  els.fabAdd.addEventListener("click", () => {
+    if (!requireOnlineForWrite()) return;
+    openAddEdit(null, null);
+  });
+
+  // Online / Offline handling
+  window.addEventListener("online", () => {
+    state.online = true;
+    render();
+  });
+  window.addEventListener("offline", () => {
+    state.online = false;
+    render();
+  });
+
+  // PWA Installation (Android/Desktop native prompt + iOS Safari guide)
+  const isStandalone =
+    window.matchMedia("(display-mode: standalone)").matches ||
+    window.navigator.standalone === true;
+  const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+
+  window.addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault();
+    state.deferredInstallPrompt = event;
+    if (!isStandalone && !state.installDismissed) {
+      els.installSubtitle.textContent = "Install for a fast, app-like experience";
+      els.installActionBtn.textContent = "Install";
+      els.installBanner.classList.remove("hidden");
+    }
+  });
+
+  if (isIos && !isStandalone) {
+    els.installSubtitle.textContent = "Tap Share → Add to Home Screen";
+    els.installActionBtn.textContent = "How";
+    els.installBanner.classList.remove("hidden");
+  }
+
+  els.installActionBtn.addEventListener("click", async () => {
+    if (state.deferredInstallPrompt) {
+      state.deferredInstallPrompt.prompt();
+      await state.deferredInstallPrompt.userChoice;
+      state.deferredInstallPrompt = null;
+      els.installBanner.classList.add("hidden");
+    } else if (isIos) {
+      openIosInstallGuide();
+    }
+  });
+
+  els.installDismissBtn.addEventListener("click", () => {
+    state.installDismissed = true;
+    els.installBanner.classList.add("hidden");
+  });
+
+  window.addEventListener("appinstalled", () => {
+    els.installBanner.classList.add("hidden");
+    showToast("LendBook installed!");
+  });
+
+  // Safe Service Worker registration
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("./sw.js").catch(() => {
+        // Safely ignore registration errors so the app keeps working normally
+      });
+    });
+  }
+
+  // Initial render
+  render();
+})();

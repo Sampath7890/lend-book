@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>LendBook — Personal Lending Contacts</title>
+  <meta name="description" content="A contact-style personal lending ledger to track borrowers, interest rates, fixed tenures, days remaining, and flexible payments." />
+  <meta name="theme-color" content="#0F5132" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="LendBook" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Offline Safety Banner -->
+    <div id="offline-banner" class="offline-banner hidden" role="status" aria-live="polite">
+      <span class="offline-dot"></span>
+      <span>You're offline. Changes are paused until your connection returns.</span>
+    </div>
+
+    <!-- Optional Non-Intrusive Install Banner -->
+    <div id="install-banner" class="install-banner hidden" role="region" aria-label="Install LendBook">
+      <div class="install-banner-left">
+        <img src="./icons/icon-192.png" alt="LendBook" class="install-icon" width="36" height="36" />
+        <div>
+          <div class="install-title">Install LendBook</div>
+          <div id="install-subtitle" class="install-subtitle">Add to your Home Screen for quick access</div>
+        </div>
+      </div>
+      <div class="install-actions">
+        <button id="install-action-btn" type="button" class="btn-install">Install</button>
+        <button id="install-dismiss-btn" type="button" class="icon-btn-sm" aria-label="Dismiss install prompt">✕</button>
+      </div>
+    </div>
+
+    <!-- Dynamic Screen Container -->
+    <main id="screen-root" class="screen-root"></main>
+
+    <!-- Bottom Navigation Bar (Home & Calculator) -->
+    <nav id="bottom-nav" class="bottom-nav" aria-label="Primary navigation">
+      <button id="nav-home" type="button" class="nav-item active" aria-current="page">
+        <svg viewBox="0 0 24 24" class="nav-icon" aria-hidden="true">
+          <path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-7 3c1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3 1.34-3 3-3zm6 12H6v-1.4c0-2 4-3.1 6-3.1s6 1.1 6 3.1V18z"/>
+        </svg>
+        <span>Contacts</span>
+      </button>
+      <button id="nav-calculator" type="button" class="nav-item">
+        <svg viewBox="0 0 24 24" class="nav-icon" aria-hidden="true">
+          <path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-5.97 4.06L14.09 6l1.41 1.41L16.91 6l1.06 1.06-1.41 1.41 1.41 1.41-1.06 1.06-1.41-1.4-1.41 1.41-1.06-1.06 1.41-1.41-1.41-1.42zm-6.78.66h5v1.5h-5v-1.5zM11.5 16h-2v2H8v-2H6v-1.5h2v-2h1.5v2h2V16zm6.5 1.25h-5v-1.5h5v1.5zm0-2.5h-5v-1.5h5v1.5z"/>
+        </svg>
+        <span>Calculator</span>
+      </button>
+    </nav>
+
+    <!-- Floating Add Borrower Button -->
+    <button id="fab-add" type="button" class="fab" aria-label="Add Borrower">
+      <svg viewBox="0 0 24 24" class="fab-icon" aria-hidden="true">
+        <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/>
+      </svg>
+      <span>Add Borrower</span>
+    </button>
+  </div>
+
+  <!-- Modal / Sheet Root -->
+  <div id="modal-root" class="modal-root hidden" role="dialog" aria-modal="true"></div>
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
