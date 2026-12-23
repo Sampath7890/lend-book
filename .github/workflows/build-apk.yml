@@ -69,14 +69,7 @@ jobs:
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release already exists; updating its APK asset."
           else
-            gh release create "$RELEASE_TAG" \\
-              --repo "$GITHUB_REPOSITORY" \\
-              --title "LendBook v1.0.0 Beta 1" \\
-              --notes "First public beta of LendBook. This build is intended for testing. Install on Android 7.0 or newer. This beta uses a temporary debug signing key, so later updates may require uninstalling this build first." \\
-              --prerelease \\
-              --target "$GITHUB_SHA"
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title "LendBook v1.0.0 Beta 1" --notes "First public beta of LendBook. This build is intended for testing. Install on Android 7.0 or newer. This beta uses a temporary debug signing key, so later updates may require uninstalling this build first." --prerelease --target "$GITHUB_SHA"
           fi
 
-          gh release upload "$RELEASE_TAG" "$APK_FILE" \\
-            --repo "$GITHUB_REPOSITORY" \\
-            --clobber
+          gh release upload "$RELEASE_TAG" "$APK_FILE" --repo "$GITHUB_REPOSITORY" --clobber
