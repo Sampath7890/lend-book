@@ -8,8 +8,7 @@ LendBook helps individuals who lend money keep their records organised in one pl
 
 A browser-ready Progressive Web App is included in the [pwa/](pwa/) folder. It is designed to work on desktop and mobile browsers and can be installed from a supported browser.
 
-**Website URL after GitHub Pages is enabled and the first deployment succeeds:**  
-https://sampath7890.github.io/lend-book/
+**Open the live website:** https://sampath7890.github.io/lend-book/
 
 The web app stores its records in that browser's local storage. It does not automatically sync with the Android app or between browsers/devices.
 
