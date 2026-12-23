@@ -1,0 +1,6 @@
+{
+  "name": "LendBook",
+  "description": "A contact-style personal lending ledger to track borrowers, interest rates, fixed tenures, days remaining, and flexible payments.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
