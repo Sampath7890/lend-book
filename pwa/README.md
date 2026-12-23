@@ -1,13 +1,24 @@
 # LendBook Companion PWA
 
-This folder contains a **separate, standalone Progressive Web App (PWA)** version of LendBook so your dad can install and use it on **iPhone (iOS)**, **Android**, and **desktop** without touching the native Android app in `app/`.
+This folder contains the standalone Progressive Web App (PWA) version of LendBook. It runs in a browser on iPhone, Android, and desktop without changing the native Android app in `app/`.
 
-## Important Note About Data
-- Because the existing Android app stores records locally on the phone using Room (no cloud/Firebase backend is configured), this PWA also keeps its data strictly on-device in the browser (`localStorage`).
-- Records do not automatically sync between the Android APK and the iOS/web PWA.
-- The service worker (`sw.js`) caches **only static app shell assets** (HTML, CSS, JS, manifest, icons) and never caches API calls, credentials, or financial data.
+## Live website
 
-## Run Locally
+The GitHub Pages deployment is configured to publish the contents of this folder:
+
+**https://sampath7890.github.io/lend-book/**
+
+The first deployment will become available after GitHub Pages is set to use **GitHub Actions** as its publishing source and the `Deploy LendBook PWA to GitHub Pages` workflow completes successfully.
+
+## Data storage
+
+- The PWA stores records in the current browser's `localStorage`.
+- It does not sync records with the Android app or between browsers/devices.
+- Clearing browser site data can delete the PWA's local records. Export or otherwise back up important information before clearing browser data.
+- The service worker caches only static app-shell assets (HTML, CSS, JavaScript, manifest, and icons). It does not cache financial records, credentials, or API responses.
+
+## Run locally
+
 Serve the `pwa/` folder over `localhost` (service workers require `https://` or `localhost`):
 
 ```bash
@@ -17,10 +28,14 @@ python3 -m http.server 8080
 
 Then open `http://localhost:8080` in your browser.
 
-## Host for iPhone & Android Installation
-Deploy the contents of `pwa/` as a static site to any HTTPS host (for example **Netlify Drop**, **Cloudflare Pages**, **Vercel**, or **GitHub Pages**).
+## GitHub Pages deployment
 
-## Install Instructions
-- **Android (Chrome / Edge):** Open the HTTPS URL, tap **Install** on the banner or open the browser menu (`⋮`) → **Install app / Add to Home screen**.
-- **iOS (Safari):** Open the HTTPS URL in Safari, tap **Share** → **Add to Home Screen** → **Add**. LendBook opens full-screen without Safari's address bar.
-- **Desktop (Chrome / Edge):** Open the HTTPS URL and click the install icon in the address bar.
+The workflow at `.github/workflows/deploy-pwa.yml` uploads this folder as the website root. It runs when changes to `pwa/` are pushed to the `web-deploy` branch, and can also be started manually from the GitHub Actions tab.
+
+For the initial setup, open the repository's **Settings → Pages** and set **Build and deployment → Source** to **GitHub Actions**. Then check the **Actions** tab for the `Deploy LendBook PWA to GitHub Pages` workflow.
+
+## Install on a device
+
+- **Android (Chrome / Edge):** Open the HTTPS website, then use the browser menu (⋮) → **Install app** or **Add to Home screen**.
+- **iOS (Safari):** Open the HTTPS website in Safari, tap **Share** → **Add to Home Screen** → **Add**.
+- **Desktop (Chrome / Edge):** Open the website and use the install icon in the address bar when offered.
