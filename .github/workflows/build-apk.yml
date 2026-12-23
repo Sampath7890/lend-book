@@ -49,27 +49,29 @@ jobs:
           ./gradlew --no-daemon assembleDebug
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk LendBook-${GITHUB_REF_NAME}.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk LendBook-v1.0.0.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: LendBook-APK
-          path: LendBook-${{ github.ref_name }}.apk
+          path: LendBook-v1.0.0.apk
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publish public beta release
+      - name: Publish public      - name: Publish latest public release
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: v1.0.0-beta.1
-          APK_FILE: LendBook-${{ github.ref_name }}.apk
+          RELEASE_TAG: v1.0.0
+          RELEASE_TITLE: LendBook v1.0.0
+          RELEASE_NOTES: "Initial public release of LendBook (early access). This APK is signed with a temporary CI debug key; future builds signed with a different key may not install as an in-place update. Back up important records before uninstalling or changing devices."
+          APK_FILE: LendBook-v1.0.0.apk
         run: |
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release already exists; updating its APK asset."
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title "$RELEASE_TITLE" --notes "$RELEASE_NOTES" --prerelease=false --latest
           else
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title "LendBook v1.0.0 Beta 1" --notes "First public beta of LendBook. This build is intended for testing. Install on Android 7.0 or newer. This beta uses a temporary debug signing key, so later updates may require uninstalling this build first." --prerelease --target "$GITHUB_SHA"
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title "$RELEASE_TITLE" --notes "$RELEASE_NOTES" --latest --target "$GITHUB_SHA"
           fi
 
           gh release upload "$RELEASE_TAG" "$APK_FILE" --repo "$GITHUB_REPOSITORY" --clobber
