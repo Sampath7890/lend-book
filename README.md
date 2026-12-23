@@ -4,6 +4,15 @@
 
 LendBook helps individuals who lend money keep their records organised in one place.
 
+## Website / PWA
+
+A browser-ready Progressive Web App is included in the [pwa/](pwa/) folder. It is designed to work on desktop and mobile browsers and can be installed from a supported browser.
+
+**Website URL after GitHub Pages is enabled and the first deployment succeeds:**  
+https://sampath7890.github.io/lend-book/
+
+The web app stores its records in that browser's local storage. It does not automatically sync with the Android app or between browsers/devices.
+
 ## Features
 
 - **Borrower list:** Keep borrower and contact details together.
@@ -26,12 +35,12 @@ LendBook helps individuals who lend money keep their records organised in one pl
 
 ## Data and privacy
 
-LendBook uses an on-device Room database for borrower, loan, and payment records. Records are stored on the phone where they are entered; they do **not** automatically sync to another device or account. Keep your own backup of important information before uninstalling the app or changing phones.
+LendBook uses an on-device Room database for borrower, loan, and payment records in the Android app. Records are stored on the phone where they are entered; they do **not** automatically sync to another device or account. The PWA keeps its own separate records in browser local storage. Keep your own backup of important information before uninstalling the app, clearing browser data, or changing devices.
 
 ## Requirements
 
-- Android 7.0 (API 24) or newer.
-- Approximately 20 MB for the current APK, plus space for app data.
+- Android 7.0 (API 24) or newer for the Android app.
+- A modern browser for the web app.
 
 ## Technology
 
@@ -40,12 +49,13 @@ LendBook uses an on-device Room database for borrower, loan, and payment records
 - Material 3
 - AndroidX Room
 - Kotlin Coroutines
-- Gradle
+- Standalone HTML, CSS, and JavaScript PWA
 
 ## Project
 
 - **Source code:** https://github.com/Sampath7890/lend-book
 - **Releases:** https://github.com/Sampath7890/lend-book/releases
+- **Website source:** [pwa/](pwa/)
 - **Issues and feedback:** https://github.com/Sampath7890/lend-book/issues
 
 Found a problem or have an idea? Please [open an issue](https://github.com/Sampath7890/lend-book/issues) with steps to reproduce it or details about your suggestion.
