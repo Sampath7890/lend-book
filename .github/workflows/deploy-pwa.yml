@@ -3,7 +3,7 @@ name: Deploy LendBook PWA to GitHub Pages
 on:
   push:
     branches:
-      - web-deploy
+      - main
     paths:
       - "pwa/**"
       - ".github/workflows/deploy-pwa.yml"
@@ -23,8 +23,10 @@ jobs:
       contents: read
       pages: read
     steps:
-      - name: Check out repository
+      - name: Check out the default branch
         uses: actions/checkout@v6
+        with:
+          ref: main
 
       - name: Validate PWA files
         run: |
