@@ -6,6 +6,7 @@ on:
     tags: ["v*"]
     paths:
       - "app/**"
+      - ".github/workflows/build-apk.yml"
       - "gradle/**"
       - "build.gradle.kts"
       - "settings.gradle.kts"
