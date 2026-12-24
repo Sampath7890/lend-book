@@ -1,9 +1,10 @@
-const CACHE_VERSION = "lendbook-static-v2";
+const CACHE_VERSION = "lendbook-static-v3";
+const ASSET_VERSION = "20261224-1";
 const STATIC_ASSETS = [
   "./",
   "./index.html",
-  "./styles.css",
-  "./app.js",
+  `./styles.css?v=${ASSET_VERSION}`,
+  `./app.js?v=${ASSET_VERSION}`,
   "./manifest.webmanifest",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
@@ -17,6 +18,10 @@ const STATIC_ASSETS = [
 const STATIC_ALLOWLIST = new Set(
   STATIC_ASSETS.map((asset) => new URL(asset, self.location.href).pathname)
 );
+const NETWORK_FIRST_ASSETS = new Set([
+  new URL("./app.js", self.location.href).pathname,
+  new URL("./styles.css", self.location.href).pathname,
+]);
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -57,13 +62,17 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Only handle explicitly allowlisted static shell assets.
+  // Only handle explicitly allowlisted static app shell assets.
   if (!STATIC_ALLOWLIST.has(url.pathname)) {
     return;
   }
 
-  // For HTML navigation, prefer network first so app updates apply immediately.
-  if (request.mode === "navigate" || url.pathname.endsWith("/index.html")) {
+  const isNavigation = request.mode === "navigate" || url.pathname.endsWith("/index.html");
+  const mustFetchFresh = isNavigation || NETWORK_FIRST_ASSETS.has(url.pathname);
+
+  if (mustFetchFresh) {
+    // Always prefer the deployed HTML, JavaScript, and CSS.
+    // Use the last cached copy only when the network is unavailable.
     event.respondWith(
       fetch(request)
         .then((response) => {
@@ -73,12 +82,15 @@ self.addEventListener("fetch", (event) => {
           }
           return response;
         })
-        .catch(() => caches.match("./index.html"))
+        .catch(async () => {
+          const cached = await caches.match(request);
+          return cached || caches.match("./index.html");
+        })
     );
     return;
   }
 
-  // For static CSS/JS/manifest/icons: stale-while-revalidate so assets stay fast yet fresh.
+  // Static images and manifest: stale-while-revalidate.
   event.respondWith(
     caches.match(request).then((cached) => {
       const networkFetch = fetch(request)
