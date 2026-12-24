@@ -57,7 +57,7 @@ jobs:
           ./gradlew --no-daemon assembleDebug
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk LendBook-v1.0.0.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk LendBook-v1.1.0.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -67,19 +67,34 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publish latest public release
-        if: github.ref == 'refs/heads/main'
+      - name: Publish LendBook v1.1.0 release
+        if: github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release LendBook v1.1.0'
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: v1.0.0
-          RELEASE_TITLE: LendBook v1.0.0
-          RELEASE_NOTES: "Initial public release of LendBook (early access). This APK is signed with a temporary CI debug key; future builds signed with a different key may not install as an in-place update. Back up important records before uninstalling or changing devices."
-          APK_FILE: LendBook-v1.0.0.apk
-        run: |
-          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title "$RELEASE_TITLE" --notes "$RELEASE_NOTES" --prerelease=false --latest
-          else
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title "$RELEASE_TITLE" --notes "$RELEASE_NOTES" --latest --target "$GITHUB_SHA"
-          fi
+          RELEASE_TAG: v1.1.0
+          RELEASE_TITLE: LendBook v1.1.0
+          RELEASE_NOTES: |
+            ## LendBook v1.1.0
 
-          gh release upload "$RELEASE_TAG" "$APK_FILE" --repo "$GITHUB_REPOSITORY" --clobber
+            This release adds two-way loan tracking and portfolio insights.
+
+            ### What's included
+            - Track money lent out and money borrowed separately.
+            - View dedicated Lent, Borrowed, and Summary sections.
+            - Review portfolio totals and interest spread.
+            - Use the companion PWA on Android, iOS, and desktop.
+
+            ### Important Android installation and data warning
+            This APK is signed with a newly generated temporary CI debug key. It is intended for a fresh installation. It may not install as an update over the v1.0.0 APK because Android requires the same signing certificate for in-place updates.
+
+            **Do not uninstall an existing LendBook installation just to install this APK unless you have independently backed up your records.** Uninstalling can delete locally stored Android loan data. The v1.0.0 release remains available.
+
+            The companion PWA stores records separately in browser local storage. Do not clear its site data when updating the website.
+          APK_FILE: LendBook-v1.1.0.apk
+        run: |
+          gh release create "$RELEASE_TAG" "$APK_FILE" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$RELEASE_TITLE" \
+            --notes "$RELEASE_NOTES" \
+            --latest \
+            --target "$GITHUB_SHA"
