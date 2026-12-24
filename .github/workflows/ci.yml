@@ -1,0 +1,91 @@
+name: LendBook CI
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "pwa/**"
+      - "gradle/**"
+      - "*.gradle.kts"
+      - "gradle.properties"
+      - "gradlew"
+      - ".github/workflows/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lendbook-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pwa-tests:
+    name: Validate PWA
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Validate PWA syntax and manifest
+        run: |
+          set -euo pipefail
+          node --check pwa/app.js
+          node --check pwa/sw.js
+          node -e "JSON.parse(require('node:fs').readFileSync('pwa/manifest.webmanifest', 'utf8'))"
+          test -f pwa/index.html
+          test -f pwa/styles.css
+          test -f pwa/icons/icon-192.png
+          test -f pwa/icons/icon-512.png
+
+      - name: Run PWA backup tests
+        run: node --test pwa/backup.test.mjs
+
+  android-tests:
+    name: Build and test Android
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          accept-android-sdk-licenses: true
+
+      - name: Install required Android SDK packages
+        run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+
+      - name: Create CI debug keystore
+        run: |
+          keytool -genkeypair -v \
+            -keystore debug.keystore \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+
+      - name: Run Android compilation, unit tests, and debug APK build
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon \
+            compileDebugKotlin \
+            testDebugUnitTest \
+            assembleDebug
