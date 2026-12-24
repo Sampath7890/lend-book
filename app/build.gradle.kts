@@ -16,9 +16,8 @@ android {
     applicationId = "com.aistudio.lendbook.kprtwx"
     minSdk = 24
     targetSdk = 37
-    versionCode = 2
-    versionName = "1.1.0"
-    // Public release: LendBook v1.1.0 (artifact upload path and release condition corrected).
+    versionCode = providers.gradleProperty("releaseVersionCode").orNull?.toInt() ?: 2
+    versionName = providers.gradleProperty("releaseVersionName").orNull ?: "1.1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

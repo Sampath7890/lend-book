@@ -103,7 +103,9 @@ LendBook follows a clean **MVVM + Repository** architecture with a pure Kotlin d
 ```text
 .
 ├── .github/workflows/
-│   └── build-apk.yml                 # GitHub Actions CI: builds APK & publishes v1.0.0 release
+│   ├── ci.yml                        # Pull-request and main-branch validation (Android + PWA)
+│   ├── build-apk.yml                 # GitHub Actions: build APKs and publish tagged releases
+│   └── deploy-pwa.yml                # GitHub Actions: deploy the PWA to GitHub Pages
 ├── app/
 │   ├── build.gradle.kts              # Module config (minSdk 24, targetSdk 37, Compose, Room)
 │   └── src/
@@ -261,13 +263,14 @@ To install on phones, host `pwa/` over **HTTPS**:
 ```
 
 ### Automated GitHub Actions CI/CD
-`.github/workflows/build-apk.yml` runs on pushes to `main`, `v*` tags, or manual `workflow_dispatch`:
-1. Sets up **Java 21 (Temurin)** and **Android SDK 37** (`build-tools;36.0.0`).
-2. Generates a temporary CI debug keystore and runs `./gradlew --no-daemon assembleDebug`.
-3. Uploads `LendBook-v1.0.0.apk` as a workflow artifact (30-day retention).
-4. Publishes/updates the latest public GitHub Release (`v1.0.0`) when triggered on `main`.
+- `.github/workflows/ci.yml` runs on relevant pull requests and relevant pushes to `main`: it validates PWA syntax/manifest, runs the PWA backup tests, compiles Android, runs Android unit tests, and assembles a debug APK. It uses a temporary CI-only debug key and does not need release-signing secrets.
+- Every push to `main` deploys the `pwa/` folder to GitHub Pages and builds a debug APK. The APK is available from the workflow run's **Artifacts** for 30 days.
+- To publish an Android release, push a version tag such as `v1.2.0`. The workflow builds a release APK, sets its displayed version from the tag, assigns an increasing Android version code, and attaches it to a new GitHub Release.
+- Before the first tagged release, add repository Actions secrets: `ANDROID_KEYSTORE_BASE64` (for example, output from `base64 -w 0 my-upload-key.jks`), `ANDROID_KEYSTORE_PASSWORD`, and `ANDROID_KEY_PASSWORD`. The keystore alias must be `upload`, matching the Gradle signing configuration. Use the same keystore for every release so existing installations can update without uninstalling. Add these under **Settings → Secrets and variables → Actions**; never commit or paste the keystore or passwords into chat.
+- Do not commit the keystore or passwords. Android requires a new version code for each installable update, even when the displayed version name is unchanged.
+- The previous CI release used a temporary signing key, so the first release signed with the permanent key may not update that older APK in place. Back up important records before switching signing keys or uninstalling; subsequent releases using the same permanent key can update normally.
 
-> **Signing note:** CI builds are signed with a temporary debug keystore. Back up important records before uninstalling or switching between builds signed with different keys.
+The PWA and Android app store records locally and separately. Publishing either update does not sync or alter a user's saved records.
 
 ---
 
