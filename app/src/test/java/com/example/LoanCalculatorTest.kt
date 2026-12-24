@@ -5,6 +5,7 @@ import com.example.data.BorrowerWithPayments
 import com.example.data.PaymentEntity
 import com.example.data.SupportedCurrencies
 import com.example.domain.LoanCalculator
+import com.example.domain.LoanDirection
 import com.example.domain.LoanStatus
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -255,5 +256,65 @@ class LoanCalculatorTest {
         org.junit.Assert.assertTrue(msg.contains("Loan 1:"))
         org.junit.Assert.assertTrue(msg.contains("Loan 2:"))
         org.junit.Assert.assertTrue(msg.contains("₹68,000"))
+    }
+
+    @Test
+    fun borrowedAndLentStaySeparateAndSpreadCalculatesMargin() {
+        val start = dateMillis(2026, Calendar.JANUARY, 1)
+        val today = dateMillis(2026, Calendar.MARCH, 1)
+        val key = LoanCalculator.computeContactKey("Mahesh Patel", "9876500000")
+        val inr = SupportedCurrencies.fromCode("INR")
+
+        val lentLoan = LoanCalculator.summarizeBorrower(
+            BorrowerWithPayments(
+                borrower = BorrowerEntity(
+                    id = 31L,
+                    name = "Mahesh Patel",
+                    phone = "9876500000",
+                    contactKey = key,
+                    direction = "LENT",
+                    principalAmount = 100_000.0,
+                    annualInterestRate = 18.0,
+                    tenureMonths = 12,
+                    startDateMillis = start,
+                ),
+                payments = emptyList(),
+            ),
+            todayMillis = today,
+        )
+        val borrowedLoan = LoanCalculator.summarizeBorrower(
+            BorrowerWithPayments(
+                borrower = BorrowerEntity(
+                    id = 32L,
+                    name = "Mahesh Patel",
+                    phone = "9876500000",
+                    contactKey = key,
+                    direction = "BORROWED",
+                    principalAmount = 100_000.0,
+                    annualInterestRate = 12.0,
+                    tenureMonths = 12,
+                    startDateMillis = start,
+                ),
+                payments = emptyList(),
+            ),
+            todayMillis = today,
+        )
+
+        assertEquals(LoanDirection.LENT, lentLoan.direction)
+        assertEquals(LoanDirection.BORROWED, borrowedLoan.direction)
+
+        val groups = LoanCalculator.groupByContact(listOf(lentLoan, borrowedLoan))
+        assertEquals(2, groups.size)
+
+        val spread = LoanCalculator.computeSpread(listOf(lentLoan, borrowedLoan))
+        org.junit.Assert.assertTrue(spread.hasBothSides)
+        assertEquals(18.0, spread.avgLentRate, 0.01)
+        assertEquals(12.0, spread.avgBorrowedRate, 0.01)
+        assertEquals(6.0, spread.rateSpread, 0.01)
+        assertEquals(6_000.0, spread.netInterestSpread, 0.01)
+
+        val msg = LoanCalculator.buildReminderMessage(borrowedLoan, inr)
+        org.junit.Assert.assertTrue(msg.contains("my repayment update"))
+        org.junit.Assert.assertTrue(msg.contains("Total repaid"))
     }
 }

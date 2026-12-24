@@ -30,12 +30,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.CallMade
+import androidx.compose.material.icons.automirrored.rounded.CallReceived
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.CurrencyExchange
 import androidx.compose.material.icons.rounded.Message
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -86,6 +88,7 @@ import com.example.data.CurrencyOption
 import com.example.domain.BorrowerLoanSummary
 import com.example.domain.ContactGroupSummary
 import com.example.domain.LoanCalculator
+import com.example.domain.LoanDirection
 import com.example.domain.LoanFilter
 import com.example.domain.LoanStatus
 import com.example.domain.PortfolioSummary
@@ -98,8 +101,16 @@ import com.example.ui.theme.StatusDueSoonBg
 import com.example.ui.theme.StatusDueSoonFg
 import com.example.ui.theme.StatusOverdueBg
 import com.example.ui.theme.StatusOverdueFg
+import com.example.ui.theme.StatusSettledBg
 import com.example.ui.theme.StatusSettledFg
 import com.example.ui.theme.WarmGold
+
+enum class BottomNavTab {
+    LENT,
+    BORROWED,
+    SUMMARY,
+    CALCULATOR,
+}
 
 @Composable
 fun HomeScreen(
@@ -111,17 +122,26 @@ fun HomeScreen(
     onCurrencyClick: () -> Unit,
     onRemindersClick: () -> Unit,
     onDismissReminderBanner: () -> Unit,
+    onLentTabClick: () -> Unit,
+    onBorrowedTabClick: () -> Unit,
+    onSummaryClick: () -> Unit,
     onCalculatorClick: () -> Unit,
 ) {
     val context = LocalContext.current
+    val direction = uiState.selectedDirection
+    val isBorrowedTab = direction == LoanDirection.BORROWED
     val alertWindowDays = maxOf(uiState.reminderSettings.daysBeforeDue, 30)
-    val urgentLoans = remember(uiState.allLoans, alertWindowDays) {
+    val allUrgentLoans = remember(uiState.allLoans, alertWindowDays) {
         uiState.allLoans
             .filter { it.status == LoanStatus.OVERDUE || (it.status != LoanStatus.SETTLED && it.daysLeft <= alertWindowDays) }
             .sortedBy { it.daysLeft }
     }
-    val hasOverdue = urgentLoans.any { it.status == LoanStatus.OVERDUE }
-    val showBanner = urgentLoans.isNotEmpty() && !uiState.isReminderBannerDismissed
+    val tabUrgentLoans = remember(allUrgentLoans, direction) {
+        allUrgentLoans.filter { it.direction == direction }
+    }
+    val hasAnyOverdue = allUrgentLoans.any { it.status == LoanStatus.OVERDUE }
+    val hasTabOverdue = tabUrgentLoans.any { it.status == LoanStatus.OVERDUE }
+    val showBanner = tabUrgentLoans.isNotEmpty() && !uiState.isReminderBannerDismissed
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -129,22 +149,24 @@ fun HomeScreen(
         contentWindowInsets = WindowInsets.statusBars,
         bottomBar = {
             LendBookBottomBar(
-                isCalculatorSelected = false,
-                onHomeClick = {},
+                selectedTab = if (isBorrowedTab) BottomNavTab.BORROWED else BottomNavTab.LENT,
+                onLentClick = onLentTabClick,
+                onBorrowedClick = onBorrowedTabClick,
+                onSummaryClick = onSummaryClick,
                 onCalculatorClick = onCalculatorClick,
             )
         },
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = onAddBorrowerClick,
-                modifier = Modifier.testTag("add_borrower_fab"),
+                modifier = Modifier.testTag(if (isBorrowedTab) "add_lender_fab" else "add_borrower_fab"),
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 shape = RoundedCornerShape(18.dp),
                 icon = { Icon(imageVector = Icons.Rounded.Add, contentDescription = null) },
                 text = {
                     Text(
-                        text = stringResource(R.string.action_add_borrower),
+                        text = if (isBorrowedTab) "Add Lender" else stringResource(R.string.action_add_borrower),
                         style = MaterialTheme.typography.labelLarge,
                     )
                 },
@@ -171,10 +193,11 @@ fun HomeScreen(
             ) {
                 item(key = "header", contentType = "header") {
                     HomeHeader(
+                        subtitle = if (isBorrowedTab) "Money You Borrowed • Payable" else "Money Lent Out • Receivable",
                         currency = uiState.currency,
                         remindersEnabled = uiState.reminderSettings.enabled,
-                        hasUrgentAlerts = urgentLoans.isNotEmpty(),
-                        hasOverdueAlerts = hasOverdue,
+                        hasUrgentAlerts = allUrgentLoans.isNotEmpty(),
+                        hasOverdueAlerts = hasAnyOverdue,
                         onRemindersClick = onRemindersClick,
                         onCurrencyClick = onCurrencyClick,
                     )
@@ -185,6 +208,7 @@ fun HomeScreen(
                     TotalLentSummaryCard(
                         portfolio = uiState.portfolio,
                         currency = uiState.currency,
+                        direction = direction,
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                 }
@@ -197,11 +221,11 @@ fun HomeScreen(
                     ) {
                         Column {
                             LoanReminderBanner(
-                                urgentLoans = urgentLoans,
+                                urgentLoans = tabUrgentLoans,
                                 currency = uiState.currency,
                                 remindersEnabled = uiState.reminderSettings.enabled,
                                 onReviewClick = {
-                                    val targetFilter = if (hasOverdue) LoanFilter.OVERDUE else LoanFilter.DUE_SOON
+                                    val targetFilter = if (hasTabOverdue) LoanFilter.OVERDUE else LoanFilter.DUE_SOON
                                     onFilterSelected(targetFilter)
                                 },
                                 onAlertsClick = onRemindersClick,
@@ -234,11 +258,15 @@ fun HomeScreen(
 
                 if (!uiState.isLoading && uiState.allContacts.isEmpty()) {
                     item(key = "empty_ledger", contentType = "empty_state") {
-                        EmptyLedgerState(onAddBorrowerClick = onAddBorrowerClick)
+                        EmptyLedgerState(
+                            direction = direction,
+                            onAddBorrowerClick = onAddBorrowerClick,
+                        )
                     }
                 } else if (!uiState.isLoading && uiState.filteredGroupedContacts.isEmpty()) {
                     item(key = "empty_search", contentType = "empty_state") {
                         EmptySearchState(
+                            direction = direction,
                             onClearFilters = {
                                 onSearchQueryChanged("")
                                 onFilterSelected(LoanFilter.ALL)
@@ -302,6 +330,7 @@ fun HomeScreen(
 
 @Composable
 private fun HomeHeader(
+    subtitle: String,
     currency: CurrencyOption,
     remindersEnabled: Boolean,
     hasUrgentAlerts: Boolean,
@@ -325,7 +354,7 @@ private fun HomeHeader(
                 ),
             )
             Text(
-                text = stringResource(R.string.subtitle_home),
+                text = subtitle,
                 style = MaterialTheme.typography.bodyMedium.copy(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 ),
@@ -413,20 +442,24 @@ private fun HomeHeader(
 private fun TotalLentSummaryCard(
     portfolio: PortfolioSummary,
     currency: CurrencyOption,
+    direction: LoanDirection,
 ) {
+    val isBorrowed = direction == LoanDirection.BORROWED
+    val heroStart = if (isBorrowed) Color(0xFF1F2D3A) else EmeraldHeroStart
+    val heroEnd = if (isBorrowed) Color(0xFF2E4959) else EmeraldHeroEnd
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("total_lent_summary_card"),
         shape = RoundedCornerShape(26.dp),
         shadowElevation = 6.dp,
-        color = EmeraldHeroStart,
+        color = heroStart,
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(
-                    Brush.linearGradient(colors = listOf(EmeraldHeroStart, EmeraldHeroEnd))
+                    Brush.linearGradient(colors = listOf(heroStart, heroEnd))
                 ),
         ) {
             Canvas(modifier = Modifier.matchParentSize()) {
@@ -472,7 +505,11 @@ private fun TotalLentSummaryCard(
                             )
                         }
                         Text(
-                            text = stringResource(R.string.summary_total_lent_title),
+                            text = if (isBorrowed) {
+                                "Remaining to Pay Back (with Interest)"
+                            } else {
+                                stringResource(R.string.summary_total_lent_title)
+                            },
                             style = MaterialTheme.typography.labelLarge.copy(
                                 color = Color.White.copy(alpha = 0.86f),
                             ),
@@ -530,12 +567,12 @@ private fun TotalLentSummaryCard(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     SummaryMetric(
-                        label = "Lent Out Money",
+                        label = if (isBorrowed) "Borrowed Money" else "Lent Out Money",
                         value = LoanCalculator.formatMoney(portfolio.totalLentOutPrincipal, currency),
                         modifier = Modifier.weight(1f),
                     )
                     SummaryMetric(
-                        label = "Interest",
+                        label = if (isBorrowed) "Interest Payable" else "Interest Earning",
                         value = LoanCalculator.formatMoney(portfolio.totalInterestAmount, currency),
                         valueColor = Color(0xFFFDE68A),
                         horizontalAlignment = Alignment.End,
@@ -550,12 +587,12 @@ private fun TotalLentSummaryCard(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     SummaryMetric(
-                        label = "Total Amount",
+                        label = if (isBorrowed) "Total Payable" else "Total Amount",
                         value = LoanCalculator.formatMoney(portfolio.totalAmountWithInterest, currency),
                         modifier = Modifier.weight(1f),
                     )
                     SummaryMetric(
-                        label = "Collected Amount",
+                        label = if (isBorrowed) "Repaid So Far" else "Collected Amount",
                         value = LoanCalculator.formatMoney(portfolio.totalCollected, currency),
                         valueColor = Color(0xFFA7F3D0),
                         horizontalAlignment = Alignment.End,
@@ -570,13 +607,17 @@ private fun TotalLentSummaryCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val borrowerWord = if (portfolio.activeBorrowersCount == 1) "borrower" else "borrowers"
+                    val personWord = if (isBorrowed) {
+                        if (portfolio.activeBorrowersCount == 1) "lender" else "lenders"
+                    } else {
+                        if (portfolio.activeBorrowersCount == 1) "borrower" else "borrowers"
+                    }
                     val loanWord = if (portfolio.activeLoansCount == 1) "loan" else "loans"
                     Text(
                         text = if (portfolio.activeLoansCount > portfolio.activeBorrowersCount) {
-                            "${portfolio.activeBorrowersCount} $borrowerWord • ${portfolio.activeLoansCount} active $loanWord"
+                            "${portfolio.activeBorrowersCount} $personWord • ${portfolio.activeLoansCount} active $loanWord"
                         } else {
-                            "${portfolio.activeBorrowersCount} active $borrowerWord"
+                            "${portfolio.activeBorrowersCount} active $personWord"
                         },
                         style = MaterialTheme.typography.labelSmall.copy(
                             color = Color.White.copy(alpha = 0.72f),
@@ -873,7 +914,11 @@ private fun BorrowerContactRow(
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = "Lent ${LoanCalculator.formatMoney(contact.totalPrincipal, currency)}",
+                text = if (contact.direction == LoanDirection.BORROWED) {
+                    "Borrowed ${LoanCalculator.formatMoney(contact.totalPrincipal, currency)}"
+                } else {
+                    "Lent ${LoanCalculator.formatMoney(contact.totalPrincipal, currency)}"
+                },
                 style = MaterialTheme.typography.labelSmall.copy(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 ),
@@ -896,8 +941,10 @@ private fun BorrowerContactRow(
 
 @Composable
 fun LendBookBottomBar(
-    isCalculatorSelected: Boolean,
-    onHomeClick: () -> Unit,
+    selectedTab: BottomNavTab,
+    onLentClick: () -> Unit,
+    onBorrowedClick: () -> Unit,
+    onSummaryClick: () -> Unit,
     onCalculatorClick: () -> Unit,
 ) {
     NavigationBar(
@@ -906,22 +953,46 @@ fun LendBookBottomBar(
         tonalElevation = 3.dp,
     ) {
         NavigationBarItem(
-            selected = !isCalculatorSelected,
-            onClick = onHomeClick,
-            icon = { Icon(imageVector = Icons.Rounded.Contacts, contentDescription = null) },
-            label = { Text(text = "Borrowers", style = MaterialTheme.typography.labelMedium) },
+            selected = selectedTab == BottomNavTab.LENT,
+            onClick = onLentClick,
+            icon = { Icon(imageVector = Icons.AutoMirrored.Rounded.CallMade, contentDescription = null) },
+            label = { Text(text = "Lent", style = MaterialTheme.typography.labelMedium, maxLines = 1) },
             colors = NavigationBarItemDefaults.colors(
                 indicatorColor = MaterialTheme.colorScheme.primaryContainer,
                 selectedIconColor = MaterialTheme.colorScheme.primary,
                 selectedTextColor = MaterialTheme.colorScheme.primary,
             ),
-            modifier = Modifier.testTag("nav_borrowers_tab"),
+            modifier = Modifier.testTag("nav_lent_tab"),
         )
         NavigationBarItem(
-            selected = isCalculatorSelected,
+            selected = selectedTab == BottomNavTab.BORROWED,
+            onClick = onBorrowedClick,
+            icon = { Icon(imageVector = Icons.AutoMirrored.Rounded.CallReceived, contentDescription = null) },
+            label = { Text(text = "Borrowed", style = MaterialTheme.typography.labelMedium, maxLines = 1) },
+            colors = NavigationBarItemDefaults.colors(
+                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                selectedIconColor = MaterialTheme.colorScheme.primary,
+                selectedTextColor = MaterialTheme.colorScheme.primary,
+            ),
+            modifier = Modifier.testTag("nav_borrowed_tab"),
+        )
+        NavigationBarItem(
+            selected = selectedTab == BottomNavTab.SUMMARY,
+            onClick = onSummaryClick,
+            icon = { Icon(imageVector = Icons.Rounded.BarChart, contentDescription = null) },
+            label = { Text(text = "Summary", style = MaterialTheme.typography.labelMedium, maxLines = 1) },
+            colors = NavigationBarItemDefaults.colors(
+                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                selectedIconColor = MaterialTheme.colorScheme.primary,
+                selectedTextColor = MaterialTheme.colorScheme.primary,
+            ),
+            modifier = Modifier.testTag("nav_summary_tab"),
+        )
+        NavigationBarItem(
+            selected = selectedTab == BottomNavTab.CALCULATOR,
             onClick = onCalculatorClick,
             icon = { Icon(imageVector = Icons.Rounded.Calculate, contentDescription = null) },
-            label = { Text(text = "Calculator", style = MaterialTheme.typography.labelMedium) },
+            label = { Text(text = "Calculator", style = MaterialTheme.typography.labelMedium, maxLines = 1) },
             colors = NavigationBarItemDefaults.colors(
                 indicatorColor = MaterialTheme.colorScheme.primaryContainer,
                 selectedIconColor = MaterialTheme.colorScheme.primary,
@@ -934,8 +1005,10 @@ fun LendBookBottomBar(
 
 @Composable
 private fun EmptyLedgerState(
+    direction: LoanDirection,
     onAddBorrowerClick: () -> Unit,
 ) {
+    val isBorrowed = direction == LoanDirection.BORROWED
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -953,7 +1026,7 @@ private fun EmptyLedgerState(
         )
         Spacer(modifier = Modifier.height(20.dp))
         Text(
-            text = stringResource(R.string.empty_title),
+            text = if (isBorrowed) "No lenders yet" else stringResource(R.string.empty_title),
             style = MaterialTheme.typography.headlineMedium.copy(
                 color = MaterialTheme.colorScheme.onBackground,
                 fontWeight = FontWeight.Bold,
@@ -962,7 +1035,11 @@ private fun EmptyLedgerState(
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = stringResource(R.string.empty_description),
+            text = if (isBorrowed) {
+                "Add someone you borrowed money from to track the interest rate you pay, tenure, days left, and repayments."
+            } else {
+                stringResource(R.string.empty_description)
+            },
             style = MaterialTheme.typography.bodyLarge.copy(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             ),
@@ -973,7 +1050,7 @@ private fun EmptyLedgerState(
             onClick = onAddBorrowerClick,
             modifier = Modifier
                 .height(52.dp)
-                .testTag("empty_add_borrower_button"),
+                .testTag(if (isBorrowed) "empty_add_lender_button" else "empty_add_borrower_button"),
             shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.primary,
@@ -982,7 +1059,7 @@ private fun EmptyLedgerState(
             Icon(imageVector = Icons.Rounded.Add, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = stringResource(R.string.action_add_borrower),
+                text = if (isBorrowed) "Add Lender" else stringResource(R.string.action_add_borrower),
                 style = MaterialTheme.typography.labelLarge,
             )
         }
@@ -991,8 +1068,10 @@ private fun EmptyLedgerState(
 
 @Composable
 private fun EmptySearchState(
+    direction: LoanDirection,
     onClearFilters: () -> Unit,
 ) {
+    val isBorrowed = direction == LoanDirection.BORROWED
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1019,7 +1098,7 @@ private fun EmptySearchState(
             onClick = onClearFilters,
             shape = RoundedCornerShape(14.dp),
         ) {
-            Text("Show All Borrowers")
+            Text(if (isBorrowed) "Show All Lenders" else "Show All Borrowers")
         }
     }
 }

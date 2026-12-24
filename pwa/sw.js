@@ -1,4 +1,4 @@
-const CACHE_VERSION = "lendbook-static-v1";
+const CACHE_VERSION = "lendbook-static-v2";
 const STATIC_ASSETS = [
   "./",
   "./index.html",

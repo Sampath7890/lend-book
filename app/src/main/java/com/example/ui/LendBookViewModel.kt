@@ -11,8 +11,10 @@ import com.example.data.ReminderSettings
 import com.example.domain.BorrowerLoanSummary
 import com.example.domain.ContactGroupSummary
 import com.example.domain.LoanCalculator
+import com.example.domain.LoanDirection
 import com.example.domain.LoanFilter
 import com.example.domain.PortfolioSummary
+import com.example.domain.SpreadSummary
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -24,18 +26,22 @@ data class PrefillContact(
     val contactKey: String,
     val name: String,
     val phone: String,
+    val direction: LoanDirection = LoanDirection.LENT,
 )
 
 sealed interface AppScreen {
     data object Home : AppScreen
+    data object Summary : AppScreen
     data object Calculator : AppScreen
     data class Detail(
         val contactKey: String,
+        val direction: LoanDirection = LoanDirection.LENT,
         val selectedLoanId: Long? = null,
     ) : AppScreen
 
     data class AddEdit(
         val editingBorrowerId: Long? = null,
+        val direction: LoanDirection = LoanDirection.LENT,
         val prefillContact: PrefillContact? = null,
     ) : AppScreen
 }
@@ -44,16 +50,19 @@ data class LendBookUiState(
     val isLoading: Boolean = true,
     val currency: CurrencyOption = CurrencyOption("INR", "₹", "Indian Rupee"),
     val reminderSettings: ReminderSettings = ReminderSettings(),
+    val selectedDirection: LoanDirection = LoanDirection.LENT,
     val allLoans: List<BorrowerLoanSummary> = emptyList(),
     val allContacts: List<ContactGroupSummary> = emptyList(),
     val filteredGroupedContacts: Map<String, List<ContactGroupSummary>> = emptyMap(),
     val portfolio: PortfolioSummary = PortfolioSummary(),
+    val spreadSummary: SpreadSummary = SpreadSummary(),
     val searchQuery: String = "",
     val selectedFilter: LoanFilter = LoanFilter.ALL,
     val currentScreen: AppScreen = AppScreen.Home,
     val activeDetailContact: ContactGroupSummary? = null,
     val activeDetailLoan: BorrowerLoanSummary? = null,
     val editingBorrower: BorrowerEntity? = null,
+    val addEditDirection: LoanDirection = LoanDirection.LENT,
     val prefillContact: PrefillContact? = null,
     val showCurrencyDialog: Boolean = false,
     val showReminderDialog: Boolean = false,
@@ -66,6 +75,7 @@ class LendBookViewModel(
 
     private val searchQuery = MutableStateFlow("")
     private val selectedFilter = MutableStateFlow(LoanFilter.ALL)
+    private val selectedDirection = MutableStateFlow(LoanDirection.LENT)
     private val currentScreen = MutableStateFlow<AppScreen>(AppScreen.Home)
     private val showCurrencyDialog = MutableStateFlow(false)
     private val showReminderDialog = MutableStateFlow(false)
@@ -73,11 +83,18 @@ class LendBookViewModel(
 
     private val rawBorrowers = repository.observeAllBorrowers()
 
+    init {
+        viewModelScope.launch {
+            repository.seedDemoDataIfEmpty()
+        }
+    }
+
     private data class DialogState(
         val showCurrency: Boolean,
         val showReminder: Boolean,
         val reminderSettings: ReminderSettings,
         val bannerDismissed: Boolean,
+        val direction: LoanDirection,
     )
 
     private val dialogState = combine(
@@ -85,12 +102,14 @@ class LendBookViewModel(
         showReminderDialog,
         repository.reminderSettings,
         isReminderBannerDismissed,
-    ) { currencyDlg, reminderDlg, reminderSettings, bannerDismissed ->
+        selectedDirection,
+    ) { currencyDlg, reminderDlg, reminderSettings, bannerDismissed, direction ->
         DialogState(
             showCurrency = currencyDlg,
             showReminder = reminderDlg,
             reminderSettings = reminderSettings,
             bannerDismissed = bannerDismissed,
+            direction = direction,
         )
     }
 
@@ -105,13 +124,19 @@ class LendBookViewModel(
         val reminderDlg = dialogs.showReminder
         val reminderSettings = dialogs.reminderSettings
         val bannerDismissed = dialogs.bannerDismissed
+        val activeDirection = dialogs.direction
         val today = System.currentTimeMillis()
-        val loanSummaries = records.map { LoanCalculator.summarizeBorrower(it, today) }
-        val contactGroups = LoanCalculator.groupByContact(loanSummaries)
-        val portfolio = LoanCalculator.summarizePortfolio(loanSummaries, contactGroups)
+
+        val allLoanSummaries = records.map { LoanCalculator.summarizeBorrower(it, today) }
+        val allContactGroups = LoanCalculator.groupByContact(allLoanSummaries)
+        val spreadSummary = LoanCalculator.computeSpread(allLoanSummaries)
+
+        val tabLoans = allLoanSummaries.filter { it.direction == activeDirection }
+        val tabContacts = allContactGroups.filter { it.direction == activeDirection }
+        val portfolio = LoanCalculator.summarizePortfolio(tabLoans, tabContacts)
 
         val trimmedQuery = query.trim().lowercase()
-        val filteredContacts = contactGroups.filter { contact ->
+        val filteredContacts = tabContacts.filter { contact ->
             val matchesFilter = when (filter) {
                 LoanFilter.ALL -> true
                 LoanFilter.ACTIVE -> contact.loans.any { it.status.name == "ACTIVE" }
@@ -128,31 +153,41 @@ class LendBookViewModel(
         val grouped = filteredContacts.groupBy { it.groupHeader }.toSortedMap()
 
         val activeDetailContact = (screen as? AppScreen.Detail)?.let { detail ->
-            contactGroups.firstOrNull { it.contactKey == detail.contactKey }
+            allContactGroups.firstOrNull {
+                it.contactKey == detail.contactKey && it.direction == detail.direction
+            } ?: allContactGroups.firstOrNull { it.contactKey == detail.contactKey }
         }
         val activeDetailLoan = (screen as? AppScreen.Detail)?.let { detail ->
             activeDetailContact?.loans?.firstOrNull { it.id == detail.selectedLoanId }
                 ?: activeDetailContact?.soonestDueLoan
         }
-        val editingEntity = (screen as? AppScreen.AddEdit)?.editingBorrowerId?.let { editId ->
+        val addEditScreen = screen as? AppScreen.AddEdit
+        val editingEntity = addEditScreen?.editingBorrowerId?.let { editId ->
             records.firstOrNull { it.borrower.id == editId }?.borrower
         }
-        val prefill = (screen as? AppScreen.AddEdit)?.prefillContact
+        val prefill = addEditScreen?.prefillContact
+        val addEditDirection = editingEntity?.let { LoanDirection.fromStorage(it.direction) }
+            ?: prefill?.direction
+            ?: addEditScreen?.direction
+            ?: activeDirection
 
         LendBookUiState(
             isLoading = false,
             currency = currency,
             reminderSettings = reminderSettings,
-            allLoans = loanSummaries,
-            allContacts = contactGroups,
+            selectedDirection = activeDirection,
+            allLoans = allLoanSummaries,
+            allContacts = tabContacts,
             filteredGroupedContacts = grouped,
             portfolio = portfolio,
+            spreadSummary = spreadSummary,
             searchQuery = query,
             selectedFilter = filter,
             currentScreen = screen,
             activeDetailContact = activeDetailContact,
             activeDetailLoan = activeDetailLoan,
             editingBorrower = editingEntity,
+            addEditDirection = addEditDirection,
             prefillContact = prefill,
             showCurrencyDialog = currencyDlg,
             showReminderDialog = reminderDlg,
@@ -172,8 +207,34 @@ class LendBookViewModel(
         selectedFilter.value = filter
     }
 
-    fun openContactDetail(contactKey: String, loanId: Long? = null) {
-        currentScreen.value = AppScreen.Detail(contactKey = contactKey, selectedLoanId = loanId)
+    fun openLentTab() {
+        selectedDirection.value = LoanDirection.LENT
+        searchQuery.value = ""
+        selectedFilter.value = LoanFilter.ALL
+        currentScreen.value = AppScreen.Home
+    }
+
+    fun openBorrowedTab() {
+        selectedDirection.value = LoanDirection.BORROWED
+        searchQuery.value = ""
+        selectedFilter.value = LoanFilter.ALL
+        currentScreen.value = AppScreen.Home
+    }
+
+    fun openContactDetail(
+        contactKey: String,
+        loanId: Long? = null,
+        direction: LoanDirection? = null,
+    ) {
+        val resolvedDirection = direction
+            ?: loanId?.let { id -> uiState.value.allLoans.firstOrNull { it.id == id }?.direction }
+            ?: selectedDirection.value
+        selectedDirection.value = resolvedDirection
+        currentScreen.value = AppScreen.Detail(
+            contactKey = contactKey,
+            direction = resolvedDirection,
+            selectedLoanId = loanId,
+        )
     }
 
     fun selectDetailLoan(loanId: Long) {
@@ -183,23 +244,39 @@ class LendBookViewModel(
         }
     }
 
-    fun openAddBorrower() {
-        currentScreen.value = AppScreen.AddEdit(editingBorrowerId = null, prefillContact = null)
+    fun openAddBorrower(direction: LoanDirection = selectedDirection.value) {
+        currentScreen.value = AppScreen.AddEdit(
+            editingBorrowerId = null,
+            direction = direction,
+            prefillContact = null,
+        )
     }
 
     fun openAddLoanForContact(contact: ContactGroupSummary) {
         currentScreen.value = AppScreen.AddEdit(
             editingBorrowerId = null,
+            direction = contact.direction,
             prefillContact = PrefillContact(
                 contactKey = contact.contactKey,
                 name = contact.name,
                 phone = contact.phone,
+                direction = contact.direction,
             ),
         )
     }
 
     fun openEditLoan(loanId: Long) {
-        currentScreen.value = AppScreen.AddEdit(editingBorrowerId = loanId, prefillContact = null)
+        val loanDir = uiState.value.allLoans.firstOrNull { it.id == loanId }?.direction
+            ?: selectedDirection.value
+        currentScreen.value = AppScreen.AddEdit(
+            editingBorrowerId = loanId,
+            direction = loanDir,
+            prefillContact = null,
+        )
+    }
+
+    fun openSummary() {
+        currentScreen.value = AppScreen.Summary
     }
 
     fun openCalculator() {
@@ -213,17 +290,25 @@ class LendBookViewModel(
     fun navigateBack() {
         currentScreen.value = when (val screen = currentScreen.value) {
             is AppScreen.Home -> AppScreen.Home
+            is AppScreen.Summary -> AppScreen.Home
             is AppScreen.Calculator -> AppScreen.Home
             is AppScreen.Detail -> AppScreen.Home
             is AppScreen.AddEdit -> {
                 val editId = screen.editingBorrowerId
                 val prefill = screen.prefillContact
                 when {
-                    prefill != null -> AppScreen.Detail(contactKey = prefill.contactKey)
+                    prefill != null -> AppScreen.Detail(
+                        contactKey = prefill.contactKey,
+                        direction = prefill.direction,
+                    )
                     editId != null -> {
                         val loan = uiState.value.allLoans.firstOrNull { it.id == editId }
                         if (loan != null) {
-                            AppScreen.Detail(contactKey = loan.contactKey, selectedLoanId = loan.id)
+                            AppScreen.Detail(
+                                contactKey = loan.contactKey,
+                                direction = loan.direction,
+                                selectedLoanId = loan.id,
+                            )
                         } else {
                             AppScreen.Home
                         }
@@ -262,6 +347,7 @@ class LendBookViewModel(
     fun saveBorrower(
         existingId: Long?,
         existingContactKey: String?,
+        direction: LoanDirection,
         name: String,
         phone: String,
         principalAmount: Double,
@@ -288,14 +374,17 @@ class LendBookViewModel(
                 interestType = interestType,
                 interestMode = interestMode,
                 contactKey = resolvedContactKey,
+                direction = direction.name,
                 tenureMonths = tenureMonths.coerceAtLeast(1),
                 startDateMillis = LoanCalculator.startOfDayMillis(startDateMillis),
                 notes = notes.trim(),
                 createdAtMillis = existingCreatedAt ?: System.currentTimeMillis(),
             )
             val savedId = repository.saveBorrower(entity)
+            selectedDirection.value = direction
             currentScreen.value = AppScreen.Detail(
                 contactKey = resolvedContactKey,
+                direction = direction,
                 selectedLoanId = savedId,
             )
         }
@@ -303,11 +392,16 @@ class LendBookViewModel(
 
     fun deleteLoan(loan: BorrowerLoanSummary) {
         viewModelScope.launch {
-            val siblingLoan = uiState.value.allLoans
-                .firstOrNull { it.contactKey == loan.contactKey && it.id != loan.id }
+            val siblingLoan = uiState.value.allLoans.firstOrNull {
+                it.direction == loan.direction && it.contactKey == loan.contactKey && it.id != loan.id
+            }
             repository.deleteBorrower(loan.id)
             currentScreen.value = if (siblingLoan != null) {
-                AppScreen.Detail(contactKey = siblingLoan.contactKey, selectedLoanId = siblingLoan.id)
+                AppScreen.Detail(
+                    contactKey = siblingLoan.contactKey,
+                    direction = siblingLoan.direction,
+                    selectedLoanId = siblingLoan.id,
+                )
             } else {
                 AppScreen.Home
             }

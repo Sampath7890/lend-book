@@ -13,6 +13,7 @@ data class BorrowerEntity(
     val interestType: String = "SIMPLE",
     val interestMode: String = "FIXED",
     val contactKey: String = "",
+    val direction: String = "LENT",
     val tenureMonths: Int,
     val startDateMillis: Long,
     val notes: String = "",

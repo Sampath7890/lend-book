@@ -69,6 +69,7 @@ import com.example.domain.ContactGroupSummary
 import com.example.domain.InterestMode
 import com.example.domain.InterestType
 import com.example.domain.LoanCalculator
+import com.example.domain.LoanDirection
 import com.example.ui.PrefillContact
 import kotlin.math.abs
 import kotlin.math.roundToLong
@@ -79,11 +80,13 @@ fun AddEditBorrowerScreen(
     existingBorrower: BorrowerEntity?,
     prefillContact: PrefillContact?,
     existingContacts: List<ContactGroupSummary>,
+    initialDirection: LoanDirection,
     currency: CurrencyOption,
     onBack: () -> Unit,
     onSave: (
         existingId: Long?,
         existingContactKey: String?,
+        direction: LoanDirection,
         name: String,
         phone: String,
         principalAmount: Double,
@@ -97,6 +100,15 @@ fun AddEditBorrowerScreen(
     ) -> Unit,
 ) {
     BackHandler(onBack = onBack)
+
+    var selectedDirection by remember(existingBorrower, prefillContact, initialDirection) {
+        mutableStateOf(
+            existingBorrower?.let { LoanDirection.fromStorage(it.direction) }
+                ?: prefillContact?.direction
+                ?: initialDirection
+        )
+    }
+    val isBorrowed = selectedDirection == LoanDirection.BORROWED
 
     var name by remember(existingBorrower, prefillContact) {
         mutableStateOf(existingBorrower?.name ?: prefillContact?.name ?: "")
@@ -134,12 +146,13 @@ fun AddEditBorrowerScreen(
     var principalError by remember { mutableStateOf<String?>(null) }
     var tenureError by remember { mutableStateOf<String?>(null) }
 
-    val matchingExistingContact = remember(name, linkedContactKey, existingBorrower, existingContacts) {
+    val matchingExistingContact = remember(name, linkedContactKey, existingBorrower, existingContacts, selectedDirection) {
         if (existingBorrower != null || linkedContactKey != null || name.trim().length < 2) {
             null
         } else {
             existingContacts.firstOrNull {
-                it.name.trim().equals(name.trim(), ignoreCase = true)
+                it.direction == selectedDirection &&
+                    it.name.trim().equals(name.trim(), ignoreCase = true)
             }
         }
     }
@@ -178,6 +191,7 @@ fun AddEditBorrowerScreen(
                         text = when {
                             existingBorrower != null -> "Edit Loan"
                             isAddingAdditionalLoan -> "Add New Loan"
+                            isBorrowed -> "Add Lender"
                             else -> "Add Borrower"
                         },
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
@@ -239,6 +253,54 @@ fun AddEditBorrowerScreen(
                             ),
                         )
 
+                        if (!isAddingAdditionalLoan) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "Record Type",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    ),
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    listOf(
+                                        LoanDirection.LENT to "Lent Out",
+                                        LoanDirection.BORROWED to "Borrowed",
+                                    ).forEach { (dir, label) ->
+                                        val isSelected = selectedDirection == dir
+                                        FilterChip(
+                                            selected = isSelected,
+                                            onClick = {
+                                                if (selectedDirection != dir) {
+                                                    selectedDirection = dir
+                                                    if (existingBorrower == null) {
+                                                        linkedContactKey = null
+                                                    }
+                                                }
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("direction_${dir.name.lowercase()}"),
+                                            label = {
+                                                Text(
+                                                    text = label,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                )
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         OutlinedTextField(
                             value = name,
                             onValueChange = {
@@ -249,8 +311,8 @@ fun AddEditBorrowerScreen(
                                 }
                             },
                             enabled = !isAddingAdditionalLoan,
-                            label = { Text("Borrower Name *") },
-                            placeholder = { Text("e.g., Ramesh Kumar") },
+                            label = { Text(if (isBorrowed) "Lender Name *" else "Borrower Name *") },
+                            placeholder = { Text(if (isBorrowed) "e.g., Suresh Rao" else "e.g., Ramesh Kumar") },
                             leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
                             isError = nameError != null,
                             supportingText = nameError?.let { { Text(it) } },
@@ -338,7 +400,15 @@ fun AddEditBorrowerScreen(
                                 principalText = it.filter { ch -> ch.isDigit() || ch == '.' }
                                 principalError = null
                             },
-                            label = { Text("Amount Lent (${currency.symbol.trim()}) *") },
+                            label = {
+                                Text(
+                                    if (isBorrowed) {
+                                        "Amount Borrowed (${currency.symbol.trim()}) *"
+                                    } else {
+                                        "Amount Lent (${currency.symbol.trim()}) *"
+                                    }
+                                )
+                            },
                             placeholder = { Text("e.g., 50000") },
                             isError = principalError != null,
                             supportingText = principalError?.let { { Text(it) } },
@@ -387,7 +457,7 @@ fun AddEditBorrowerScreen(
                         // Interest Mode Selector (Fixed Tenure vs Reducing Balance)
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                text = "When Borrower Pays Early",
+                                text = if (isBorrowed) "When You Pay Early" else "When Borrower Pays Early",
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 ),
@@ -514,7 +584,7 @@ fun AddEditBorrowerScreen(
                                         modifier = Modifier.size(20.dp),
                                     )
                                     Text(
-                                        text = "Start Date (Money Given)",
+                                        text = if (isBorrowed) "Start Date (Money Borrowed)" else "Start Date (Money Given)",
                                         style = MaterialTheme.typography.bodyMedium.copy(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         ),
@@ -610,6 +680,8 @@ fun AddEditBorrowerScreen(
                             Text(
                                 text = if (selectedInterestMode == InterestMode.REDUCING) {
                                     "Interest drops automatically on the days after each partial payment."
+                                } else if (isBorrowed) {
+                                    "You can pay any amount anytime; interest stays fixed for the tenure."
                                 } else {
                                     "Borrower can pay any amount anytime; interest stays fixed for the tenure."
                                 },
@@ -632,7 +704,11 @@ fun AddEditBorrowerScreen(
 
                         var valid = true
                         if (trimmedName.isEmpty()) {
-                            nameError = "Please enter the borrower's name"
+                            nameError = if (isBorrowed) {
+                                "Please enter the lender's name"
+                            } else {
+                                "Please enter the borrower's name"
+                            }
                             valid = false
                         }
                         if (amount == null || amount <= 0.0) {
@@ -647,6 +723,7 @@ fun AddEditBorrowerScreen(
                             onSave(
                                 existingBorrower?.id,
                                 linkedContactKey,
+                                selectedDirection,
                                 trimmedName,
                                 phone,
                                 amount,
@@ -670,6 +747,7 @@ fun AddEditBorrowerScreen(
                         text = when {
                             existingBorrower != null -> "Update Loan"
                             isAddingAdditionalLoan -> "Save New Loan"
+                            isBorrowed -> "Save Lender"
                             else -> stringResource(R.string.action_save_borrower)
                         },
                         style = MaterialTheme.typography.titleSmall.copy(

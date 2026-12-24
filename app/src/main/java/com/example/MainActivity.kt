@@ -15,6 +15,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.LendBookDatabase
 import com.example.data.LendBookRepository
+import com.example.domain.LoanDirection
 import com.example.notifications.DueReminderScheduler
 import com.example.ui.AppScreen
 import com.example.ui.LendBookViewModel
@@ -25,6 +26,7 @@ import com.example.ui.screens.AddEditBorrowerScreen
 import com.example.ui.screens.BorrowerDetailScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.InterestCalculatorScreen
+import com.example.ui.screens.SummaryScreen
 import com.example.ui.theme.LendBookTheme
 
 class MainActivity : ComponentActivity() {
@@ -72,14 +74,31 @@ class MainActivity : ComponentActivity() {
                                 onCurrencyClick = { viewModel.setCurrencyDialogVisible(true) },
                                 onRemindersClick = { viewModel.setReminderDialogVisible(true) },
                                 onDismissReminderBanner = viewModel::dismissReminderBanner,
+                                onLentTabClick = viewModel::openLentTab,
+                                onBorrowedTabClick = viewModel::openBorrowedTab,
+                                onSummaryClick = viewModel::openSummary,
                                 onCalculatorClick = viewModel::openCalculator,
+                            )
+                        }
+
+                        is AppScreen.Summary -> {
+                            SummaryScreen(
+                                uiState = uiState,
+                                onLentClick = viewModel::openLentTab,
+                                onBorrowedClick = viewModel::openBorrowedTab,
+                                onCalculatorClick = viewModel::openCalculator,
+                                onCurrencyClick = { viewModel.setCurrencyDialogVisible(true) },
+                                onAddLentClick = { viewModel.openAddBorrower(LoanDirection.LENT) },
+                                onAddBorrowedClick = { viewModel.openAddBorrower(LoanDirection.BORROWED) },
                             )
                         }
 
                         is AppScreen.Calculator -> {
                             InterestCalculatorScreen(
                                 currency = uiState.currency,
-                                onHomeClick = viewModel::openHome,
+                                onLentClick = viewModel::openLentTab,
+                                onBorrowedClick = viewModel::openBorrowedTab,
+                                onSummaryClick = viewModel::openSummary,
                                 onCurrencyClick = { viewModel.setCurrencyDialogVisible(true) },
                             )
                         }
@@ -112,6 +131,9 @@ class MainActivity : ComponentActivity() {
                                     onCurrencyClick = { viewModel.setCurrencyDialogVisible(true) },
                                     onRemindersClick = { viewModel.setReminderDialogVisible(true) },
                                     onDismissReminderBanner = viewModel::dismissReminderBanner,
+                                    onLentTabClick = viewModel::openLentTab,
+                                    onBorrowedTabClick = viewModel::openBorrowedTab,
+                                    onSummaryClick = viewModel::openSummary,
                                     onCalculatorClick = viewModel::openCalculator,
                                 )
                             }
@@ -122,6 +144,7 @@ class MainActivity : ComponentActivity() {
                                 existingBorrower = uiState.editingBorrower,
                                 prefillContact = uiState.prefillContact,
                                 existingContacts = uiState.allContacts,
+                                initialDirection = uiState.addEditDirection,
                                 currency = uiState.currency,
                                 onBack = viewModel::navigateBack,
                                 onSave = viewModel::saveBorrower,

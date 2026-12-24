@@ -3,6 +3,7 @@
 
   const STORAGE_KEY_LOANS = "lendbook_pwa_loans_v1";
   const STORAGE_KEY_PREFS = "lendbook_pwa_prefs_v1";
+  const STORAGE_KEY_DEMO_SEEDED = "lendbook_pwa_demo_seeded_v1";
   const DAY_MS = 86400000;
 
   const CURRENCIES = [
@@ -28,12 +29,15 @@
   let state = {
     loans: loadLoans(),
     prefs: loadPrefs(),
-    screen: "home", // home | detail | addEdit | calculator
+    screen: "home", // home | detail | addEdit | summary | calculator
+    selectedDirection: "LENT", // LENT | BORROWED
     search: "",
     filter: "ALL",
     selectedContactKey: null,
+    selectedContactDirection: "LENT",
     selectedLoanId: null,
     editingLoanId: null,
+    addEditDirection: "LENT",
     prefillContact: null,
     bannerDismissed: false,
     online: navigator.onLine,
@@ -51,9 +55,12 @@
   const els = {
     screenRoot: document.getElementById("screen-root"),
     bottomNav: document.getElementById("bottom-nav"),
-    navHome: document.getElementById("nav-home"),
+    navLent: document.getElementById("nav-lent"),
+    navBorrowed: document.getElementById("nav-borrowed"),
+    navSummary: document.getElementById("nav-summary"),
     navCalc: document.getElementById("nav-calculator"),
     fabAdd: document.getElementById("fab-add"),
+    fabLabel: document.getElementById("fab-label"),
     offlineBanner: document.getElementById("offline-banner"),
     installBanner: document.getElementById("install-banner"),
     installSubtitle: document.getElementById("install-subtitle"),
@@ -225,6 +232,114 @@
     }
   }
 
+  function seedDemoDataIfEmpty() {
+    try {
+      if (localStorage.getItem(STORAGE_KEY_DEMO_SEEDED) === "true") return;
+      if (state.loans.length > 0) {
+        localStorage.setItem(STORAGE_KEY_DEMO_SEEDED, "true");
+        return;
+      }
+      const daysAgo = (days) => startOfDay(Date.now() - days * DAY_MS);
+      const rameshKey = contactKeyOf("Ramesh Kumar", "9876543210");
+      state.loans = [
+        {
+          id: 1001,
+          contactKey: rameshKey,
+          direction: "LENT",
+          name: "Ramesh Kumar",
+          phone: "9876543210",
+          principalAmount: 100000,
+          annualInterestRate: 18,
+          interestType: "SIMPLE",
+          interestMode: "FIXED",
+          tenureMonths: 12,
+          startDateMillis: daysAgo(120),
+          notes: "Shop inventory expansion",
+          payments: [{ id: 2001, amount: 25000, dateMillis: daysAgo(45), note: "UPI transfer" }],
+        },
+        {
+          id: 1002,
+          contactKey: rameshKey,
+          direction: "LENT",
+          name: "Ramesh Kumar",
+          phone: "9876543210",
+          principalAmount: 50000,
+          annualInterestRate: 15,
+          interestType: "SIMPLE",
+          interestMode: "REDUCING",
+          tenureMonths: 12,
+          startDateMillis: daysAgo(355),
+          notes: "Short-term working capital",
+          payments: [{ id: 2002, amount: 10000, dateMillis: daysAgo(180), note: "Cash partial" }],
+        },
+        {
+          id: 1003,
+          contactKey: contactKeyOf("Anil Verma", "9820112233"),
+          direction: "LENT",
+          name: "Anil Verma",
+          phone: "9820112233",
+          principalAmount: 150000,
+          annualInterestRate: 18,
+          interestType: "SIMPLE",
+          interestMode: "FIXED",
+          tenureMonths: 12,
+          startDateMillis: daysAgo(373),
+          notes: "Vehicle down payment",
+          payments: [{ id: 2003, amount: 40000, dateMillis: daysAgo(150), note: "Cash at shop" }],
+        },
+        {
+          id: 1004,
+          contactKey: contactKeyOf("Priya Nair", "9845098765"),
+          direction: "LENT",
+          name: "Priya Nair",
+          phone: "9845098765",
+          principalAmount: 50000,
+          annualInterestRate: 16,
+          interestType: "COMPOUND",
+          interestMode: "FIXED",
+          tenureMonths: 12,
+          startDateMillis: daysAgo(60),
+          notes: "Home renovation",
+          payments: [],
+        },
+        {
+          id: 1005,
+          contactKey: contactKeyOf("Suresh Rao", "9811122334"),
+          direction: "BORROWED",
+          name: "Suresh Rao",
+          phone: "9811122334",
+          principalAmount: 150000,
+          annualInterestRate: 12,
+          interestType: "SIMPLE",
+          interestMode: "FIXED",
+          tenureMonths: 12,
+          startDateMillis: daysAgo(150),
+          notes: "Capital borrowed at 12%",
+          payments: [{ id: 2004, amount: 30000, dateMillis: daysAgo(60), note: "Bank transfer" }],
+        },
+        {
+          id: 1006,
+          contactKey: contactKeyOf("Kavita Desai", "9898011223"),
+          direction: "BORROWED",
+          name: "Kavita Desai",
+          phone: "9898011223",
+          principalAmount: 100000,
+          annualInterestRate: 10,
+          interestType: "SIMPLE",
+          interestMode: "FIXED",
+          tenureMonths: 12,
+          startDateMillis: daysAgo(90),
+          notes: "Family loan at 10%",
+          payments: [],
+        },
+      ];
+      saveLoans();
+      localStorage.setItem(STORAGE_KEY_DEMO_SEEDED, "true");
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
   function requireOnlineForWrite() {
     if (!state.online) {
       showToast("You're offline. Connect to the internet to update records.");
@@ -332,8 +447,10 @@
         ? "DUE_SOON"
         : "ACTIVE";
 
+    const direction = loan.direction === "BORROWED" ? "BORROWED" : "LENT";
     return {
       ...loan,
+      direction,
       contactKey: loan.contactKey || contactKeyOf(loan.name, loan.phone),
       interestType,
       interestMode,
@@ -364,17 +481,56 @@
     return `${summary.daysLeft} days left`;
   }
 
+  function computeSpread(allSummaries) {
+    const activeLent = allSummaries.filter((l) => l.direction === "LENT" && l.status !== "SETTLED");
+    const activeBorrowed = allSummaries.filter((l) => l.direction === "BORROWED" && l.status !== "SETTLED");
+
+    const lentPrincipal = activeLent.reduce((s, l) => s + l.principalAmount, 0);
+    const borrowedPrincipal = activeBorrowed.reduce((s, l) => s + l.principalAmount, 0);
+    const lentInterest = activeLent.reduce((s, l) => s + l.totalInterest, 0);
+    const borrowedInterest = activeBorrowed.reduce((s, l) => s + l.totalInterest, 0);
+
+    const avgLentRate =
+      lentPrincipal > 0
+        ? activeLent.reduce((s, l) => s + l.principalAmount * l.annualInterestRate, 0) / lentPrincipal
+        : 0;
+    const avgBorrowedRate =
+      borrowedPrincipal > 0
+        ? activeBorrowed.reduce((s, l) => s + l.principalAmount * l.annualInterestRate, 0) / borrowedPrincipal
+        : 0;
+
+    return {
+      lentPrincipal,
+      borrowedPrincipal,
+      lentInterest,
+      borrowedInterest,
+      avgLentRate,
+      avgBorrowedRate,
+      hasBothSides: lentPrincipal > 0 && borrowedPrincipal > 0,
+      netInterestSpread: lentInterest - borrowedInterest,
+      rateSpread: avgLentRate - avgBorrowedRate,
+      activeLentCount: activeLent.length,
+      activeBorrowedCount: activeBorrowed.length,
+      lentBorrowersCount: new Set(activeLent.map((l) => l.contactKey)).size,
+      borrowedLendersCount: new Set(activeBorrowed.map((l) => l.contactKey)).size,
+    };
+  }
+
   function computeData() {
     const todayMs = Date.now();
-    const summaries = state.loans.map((l) => summarizeLoan(l, todayMs));
+    const allSummaries = state.loans.map((l) => summarizeLoan(l, todayMs));
+    const spread = computeSpread(allSummaries);
+
+    // Group by direction + contactKey so a person on both sides never collides
     const map = new Map();
-    for (const loan of summaries) {
-      if (!map.has(loan.contactKey)) map.set(loan.contactKey, []);
-      map.get(loan.contactKey).push(loan);
+    for (const loan of allSummaries) {
+      const gKey = `${loan.direction}::${loan.contactKey}`;
+      if (!map.has(gKey)) map.set(gKey, []);
+      map.get(gKey).push(loan);
     }
 
-    const contacts = Array.from(map.entries())
-      .map(([key, groupLoans]) => {
+    const allContacts = Array.from(map.entries())
+      .map(([, groupLoans]) => {
         const ordered = groupLoans.sort((a, b) => {
           const sa = a.status === "SETTLED" ? 1 : 0;
           const sb = b.status === "SETTLED" ? 1 : 0;
@@ -394,7 +550,8 @@
             : "ACTIVE";
         const firstChar = (primary.name.trim()[0] || "#").toUpperCase();
         return {
-          contactKey: key,
+          direction: primary.direction,
+          contactKey: primary.contactKey,
           name: primary.name,
           phone: primary.phone || ordered.find((l) => l.phone)?.phone || "",
           loans: ordered,
@@ -412,6 +569,10 @@
         };
       })
       .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+
+    const activeDir = state.selectedDirection;
+    const summaries = allSummaries.filter((s) => s.direction === activeDir);
+    const contacts = allContacts.filter((c) => c.direction === activeDir);
 
     let totalLentOutPrincipal = 0;
     let totalInterestAmount = 0;
@@ -450,26 +611,36 @@
       settledCount,
     };
 
-    return { summaries, contacts, portfolio };
+    return { allSummaries, allContacts, spread, summaries, contacts, portfolio };
   }
 
   function buildContactMessage(contact) {
     const currency = getCurrency();
+    const isBorrowed = contact.direction === "BORROWED";
     if (contact.loanCount === 1) {
       const l = contact.loans[0];
       if (l.status === "SETTLED") {
-        return `Hi ${contact.name}, thank you! Your loan of ${formatMoney(l.totalPayable, currency)} is fully paid (Total paid: ${formatMoney(l.totalPaid, currency)}). No balance remaining.`;
+        return isBorrowed
+          ? `Hi ${contact.name}, thank you! My loan of ${formatMoney(l.totalPayable, currency)} is fully repaid (Total repaid: ${formatMoney(l.totalPaid, currency)}). No balance remaining.`
+          : `Hi ${contact.name}, thank you! Your loan of ${formatMoney(l.totalPayable, currency)} is fully paid (Total paid: ${formatMoney(l.totalPaid, currency)}). No balance remaining.`;
       }
-      return `Hi ${contact.name}, here is your loan update:\nTotal paid: ${formatMoney(l.totalPaid, currency)}\nRemaining balance: ${formatMoney(l.remainingBalance, currency)}\nStatus: ${formatDaysLeftShort(l)} (Due date: ${formatDate(l.dueDay)})\nThank you!`;
+      return isBorrowed
+        ? `Hi ${contact.name}, here is my repayment update:\nTotal repaid: ${formatMoney(l.totalPaid, currency)}\nRemaining balance: ${formatMoney(l.remainingBalance, currency)}\nStatus: ${formatDaysLeftShort(l)} (Due date: ${formatDate(l.dueDay)})\nThank you!`
+        : `Hi ${contact.name}, here is your loan update:\nTotal paid: ${formatMoney(l.totalPaid, currency)}\nRemaining balance: ${formatMoney(l.remainingBalance, currency)}\nStatus: ${formatDaysLeftShort(l)} (Due date: ${formatDate(l.dueDay)})\nThank you!`;
     }
     if (contact.activeLoans.length === 0) {
-      return `Hi ${contact.name}, thank you! All ${contact.loanCount} of your loans are fully settled (Total paid: ${formatMoney(contact.totalPaid, currency)}).`;
+      return isBorrowed
+        ? `Hi ${contact.name}, thank you! All ${contact.loanCount} of my loans are fully repaid (Total repaid: ${formatMoney(contact.totalPaid, currency)}).`
+        : `Hi ${contact.name}, thank you! All ${contact.loanCount} of your loans are fully settled (Total paid: ${formatMoney(contact.totalPaid, currency)}).`;
     }
-    const lines = [`Hi ${contact.name}, here is your summary for ${contact.activeLoans.length} active loan(s):`];
+    const header = isBorrowed
+      ? `Hi ${contact.name}, here is my repayment summary for ${contact.activeLoans.length} active loan(s):`
+      : `Hi ${contact.name}, here is your summary for ${contact.activeLoans.length} active loan(s):`;
+    const lines = [header];
     contact.activeLoans.forEach((l, idx) => {
       lines.push(`Loan ${idx + 1}: Remaining ${formatMoney(l.remainingBalance, currency)} • ${formatDaysLeftShort(l)}`);
     });
-    lines.push(`Total paid: ${formatMoney(contact.totalPaid, currency)}`);
+    lines.push(`${isBorrowed ? "Total repaid" : "Total paid"}: ${formatMoney(contact.totalPaid, currency)}`);
     lines.push(`Total remaining: ${formatMoney(contact.totalRemaining, currency)}`);
     lines.push("Thank you!");
     return lines.join("\n");
@@ -491,13 +662,23 @@
   // --- Rendering ---
   function render() {
     els.offlineBanner.classList.toggle("hidden", state.online);
-    const showNav = state.screen === "home" || state.screen === "calculator";
+    const showNav = state.screen === "home" || state.screen === "summary" || state.screen === "calculator";
     els.bottomNav.classList.toggle("hidden", !showNav);
     els.fabAdd.classList.toggle("hidden", state.screen !== "home");
-    els.navHome.classList.toggle("active", state.screen === "home");
+
+    const isBorrowed = state.selectedDirection === "BORROWED";
+    if (els.fabLabel) {
+      els.fabLabel.textContent = isBorrowed ? "Add Lender" : "Add Borrower";
+    }
+    els.fabAdd.setAttribute("aria-label", isBorrowed ? "Add Lender" : "Add Borrower");
+
+    els.navLent.classList.toggle("active", state.screen === "home" && !isBorrowed);
+    els.navBorrowed.classList.toggle("active", state.screen === "home" && isBorrowed);
+    els.navSummary.classList.toggle("active", state.screen === "summary");
     els.navCalc.classList.toggle("active", state.screen === "calculator");
 
     if (state.screen === "home") renderHome();
+    else if (state.screen === "summary") renderSummary();
     else if (state.screen === "detail") renderDetail();
     else if (state.screen === "addEdit") renderAddEdit();
     else if (state.screen === "calculator") renderCalculator();
@@ -506,6 +687,7 @@
   function renderHome() {
     const { summaries, contacts, portfolio } = computeData();
     const currency = getCurrency();
+    const isBorrowed = state.selectedDirection === "BORROWED";
     const urgentLoans = summaries
       .filter((l) => l.status === "OVERDUE" || (l.status !== "SETTLED" && l.daysLeft <= 30))
       .sort((a, b) => a.daysLeft - b.daysLeft);
@@ -531,11 +713,14 @@
       groups.get(c.groupHeader).push(c);
     }
 
+    const personWord = (n) =>
+      isBorrowed ? (n === 1 ? "lender" : "lenders") : n === 1 ? "borrower" : "borrowers";
+
     let html = `
       <header class="top-header">
         <div>
           <h1>LendBook</h1>
-          <div class="subtitle">Personal Lending Contacts</div>
+          <div class="subtitle">${isBorrowed ? "Money You Borrowed • Payable" : "Money Lent Out • Receivable"}</div>
         </div>
         <div class="header-actions">
           <button type="button" id="btn-currency" class="pill-btn" aria-label="Change currency">
@@ -544,33 +729,33 @@
         </div>
       </header>
 
-      <section class="hero-card" aria-label="Portfolio summary">
+      <section class="hero-card ${isBorrowed ? "borrowed" : ""}" aria-label="Portfolio summary">
         <div class="hero-top">
-          <div class="hero-label">Remaining Balance (with Interest)</div>
+          <div class="hero-label">${isBorrowed ? "Remaining to Pay Back (with Interest)" : "Remaining Balance (with Interest)"}</div>
           ${portfolio.overdueCount > 0 ? `<span class="overdue-chip">${portfolio.overdueCount} Overdue</span>` : ""}
         </div>
         <div class="hero-amount">${escapeHtml(formatMoney(portfolio.totalRemainingWithInterest, currency))}</div>
         <div class="hero-divider"></div>
         <div class="hero-grid">
           <div class="metric-item">
-            <div class="metric-label">Lent Out Money</div>
+            <div class="metric-label">${isBorrowed ? "Borrowed Money" : "Lent Out Money"}</div>
             <div class="metric-value">${escapeHtml(formatMoney(portfolio.totalLentOutPrincipal, currency))}</div>
           </div>
           <div class="metric-item end">
-            <div class="metric-label">Interest</div>
+            <div class="metric-label">${isBorrowed ? "Interest Payable" : "Interest"}</div>
             <div class="metric-value gold">${escapeHtml(formatMoney(portfolio.totalInterestAmount, currency))}</div>
           </div>
           <div class="metric-item">
-            <div class="metric-label">Total Amount</div>
+            <div class="metric-label">${isBorrowed ? "Total Payable" : "Total Amount"}</div>
             <div class="metric-value">${escapeHtml(formatMoney(portfolio.totalAmountWithInterest, currency))}</div>
           </div>
           <div class="metric-item end">
-            <div class="metric-label">Collected Amount</div>
+            <div class="metric-label">${isBorrowed ? "Repaid So Far" : "Collected Amount"}</div>
             <div class="metric-value mint">${escapeHtml(formatMoney(portfolio.totalCollected, currency))}</div>
           </div>
         </div>
         <div class="hero-footer">
-          <span>${portfolio.activeBorrowersCount} active ${portfolio.activeBorrowersCount === 1 ? "borrower" : "borrowers"} • ${portfolio.activeLoansCount} active ${portfolio.activeLoansCount === 1 ? "loan" : "loans"}</span>
+          <span>${portfolio.activeBorrowersCount} active ${personWord(portfolio.activeBorrowersCount)} • ${portfolio.activeLoansCount} active ${portfolio.activeLoansCount === 1 ? "loan" : "loans"}</span>
           <span>${portfolio.settledCount} settled</span>
         </div>
       </section>
@@ -633,9 +818,13 @@
       html += `
         <div class="empty-state">
           <img src="./icons/empty-ledger.jpg" alt="Open lending notebook" />
-          <h2>No borrowers yet</h2>
-          <p>Add someone who borrowed money to track their interest rate, fixed tenure, days left, and payments.</p>
-          <button type="button" id="btn-empty-add" class="btn-primary" style="max-width:240px;margin:0 auto;">+ Add Borrower</button>
+          <h2>${isBorrowed ? "No lenders yet" : "No borrowers yet"}</h2>
+          <p>${
+            isBorrowed
+              ? "Add someone you borrowed money from to track the interest rate you pay, tenure, days left, and repayments."
+              : "Add someone who borrowed money to track their interest rate, fixed tenure, days left, and payments."
+          }</p>
+          <button type="button" id="btn-empty-add" class="btn-primary" style="max-width:240px;margin:0 auto;">${isBorrowed ? "+ Add Lender" : "+ Add Borrower"}</button>
         </div>
       `;
     } else if (filtered.length === 0) {
@@ -643,7 +832,7 @@
         <div class="empty-state">
           <h2>No matching contacts</h2>
           <p>Try a different name, phone number, or status filter.</p>
-          <button type="button" id="btn-reset-filters" class="btn-outline">Show All Borrowers</button>
+          <button type="button" id="btn-reset-filters" class="btn-outline">${isBorrowed ? "Show All Lenders" : "Show All Borrowers"}</button>
         </div>
       `;
     } else {
@@ -713,7 +902,7 @@
       state.search = "";
       render();
     });
-    document.getElementById("btn-empty-add")?.addEventListener("click", () => openAddEdit(null, null));
+    document.getElementById("btn-empty-add")?.addEventListener("click", () => openAddEdit(null, null, state.selectedDirection));
     document.getElementById("btn-reset-filters")?.addEventListener("click", () => {
       state.search = "";
       state.filter = "ALL";
@@ -735,6 +924,7 @@
     els.screenRoot.querySelectorAll("[data-contact]").forEach((row) =>
       row.addEventListener("click", () => {
         state.selectedContactKey = row.dataset.contact;
+        state.selectedContactDirection = state.selectedDirection;
         state.selectedLoanId = null;
         state.screen = "detail";
         render();
@@ -743,14 +933,196 @@
     );
   }
 
+  function renderSummary() {
+    const { spread } = computeData();
+    const currency = getCurrency();
+    const isProfit = spread.netInterestSpread >= 0;
+    const netSign = isProfit ? "+" : "";
+    const rateSign = spread.rateSpread >= 0 ? "+" : "";
+    const profitMarginPct = spread.lentInterest > 0 ? (spread.netInterestSpread / spread.lentInterest) * 100 : 0;
+
+    let html = `
+      <header class="top-header">
+        <div>
+          <h1>Summary</h1>
+          <div class="subtitle">Lent vs Borrowed • Profit Margin</div>
+        </div>
+        <button type="button" id="btn-sum-currency" class="pill-btn" aria-label="Change currency">
+          ${escapeHtml(currency.code)}
+        </button>
+      </header>
+    `;
+
+    if (spread.hasBothSides) {
+      const lentTotal = spread.lentPrincipal + spread.lentInterest;
+      const borrowedTotal = spread.borrowedPrincipal + spread.borrowedInterest;
+      const maxTotal = Math.max(lentTotal, borrowedTotal, 1);
+
+      const lentPW = Math.round((spread.lentPrincipal / maxTotal) * 100);
+      const lentIW = Math.round((spread.lentInterest / maxTotal) * 100);
+      const borPW = Math.round((spread.borrowedPrincipal / maxTotal) * 100);
+      const borIW = Math.round((spread.borrowedInterest / maxTotal) * 100);
+
+      const maxInt = Math.max(spread.lentInterest, spread.borrowedInterest, Math.abs(spread.netInterestSpread), 1);
+      const earnedH = Math.max(6, Math.round((spread.lentInterest / maxInt) * 100));
+      const paidH = Math.max(6, Math.round((spread.borrowedInterest / maxInt) * 100));
+      const netH = Math.max(6, Math.round((Math.abs(spread.netInterestSpread) / maxInt) * 100));
+      const marginColor = isProfit ? "var(--settled-fg)" : "var(--overdue-fg)";
+
+      html += `
+        <section class="hero-card ${isProfit ? "" : "loss"}" aria-label="Net profit margin">
+          <div class="hero-top">
+            <div class="hero-label">${isProfit ? "Net Profit Margin" : "Net Interest Shortfall"}</div>
+            <span class="spread-pill">${rateSign}${spread.rateSpread.toFixed(1)}% spread</span>
+          </div>
+          <div class="hero-amount">${escapeHtml(netSign + formatMoney(spread.netInterestSpread, currency))}</div>
+          <div class="subtitle" style="color:rgba(255,255,255,0.85);margin-top:8px;">
+            Earning ${spread.avgLentRate.toFixed(1)}% avg − Paying ${spread.avgBorrowedRate.toFixed(1)}% avg${spread.lentInterest > 0 ? ` • ${profitMarginPct.toFixed(1)}% margin on interest` : ""}
+          </div>
+        </section>
+
+        <section class="card card-padded" aria-label="Lent versus borrowed chart">
+          <div class="chart-header">
+            <div>
+              <div class="chart-title">Lent vs Borrowed Summary</div>
+              <div class="chart-sub">Spread: ${spread.avgLentRate.toFixed(1)}% − ${spread.avgBorrowedRate.toFixed(1)}% (${rateSign}${spread.rateSpread.toFixed(1)}%)</div>
+            </div>
+            <div class="margin-badge ${isProfit ? "profit" : "loss"}">${escapeHtml(netSign + formatMoney(spread.netInterestSpread, currency))}</div>
+          </div>
+
+          <div class="stacked-row">
+            <div class="stacked-head">
+              <span>Lent Out</span>
+              <strong>${escapeHtml(formatMoney(lentTotal, currency))}</strong>
+            </div>
+            <div class="stacked-track">
+              <div class="stacked-seg" style="width:${lentPW}%;background:var(--emerald-primary);"></div>
+              <div class="stacked-seg" style="width:${lentIW}%;background:var(--warm-gold);"></div>
+            </div>
+            <div class="stacked-sub">${escapeHtml(formatMoney(spread.lentPrincipal, currency))} principal + ${escapeHtml(formatMoney(spread.lentInterest, currency))} interest</div>
+          </div>
+
+          <div class="stacked-row">
+            <div class="stacked-head">
+              <span>Borrowed</span>
+              <strong>${escapeHtml(formatMoney(borrowedTotal, currency))}</strong>
+            </div>
+            <div class="stacked-track">
+              <div class="stacked-seg" style="width:${borPW}%;background:var(--active-fg);"></div>
+              <div class="stacked-seg" style="width:${borIW}%;background:var(--due-soon-fg);"></div>
+            </div>
+            <div class="stacked-sub">${escapeHtml(formatMoney(spread.borrowedPrincipal, currency))} principal + ${escapeHtml(formatMoney(spread.borrowedInterest, currency))} interest</div>
+          </div>
+
+          <div class="legend-row">
+            <span class="legend-item"><span class="legend-dot" style="background:var(--emerald-primary);"></span>Lent</span>
+            <span class="legend-item"><span class="legend-dot" style="background:var(--warm-gold);"></span>Earned Int.</span>
+            <span class="legend-item"><span class="legend-dot" style="background:var(--active-fg);"></span>Borrowed</span>
+            <span class="legend-item"><span class="legend-dot" style="background:var(--due-soon-fg);"></span>Paid Int.</span>
+          </div>
+
+          <div class="chart-divider"></div>
+
+          <div class="bar-section-head">
+            <span>Interest Spread & Margin</span>
+            ${spread.lentInterest > 0 ? `<span style="color:${marginColor};font-size:12px;">${profitMarginPct.toFixed(1)}% margin</span>` : ""}
+          </div>
+          <div class="bar-values-row">
+            <div>
+              <div class="bar-val" style="color:#1D8A57;">${escapeHtml(formatMoney(spread.lentInterest, currency))}</div>
+              <div class="bar-rate">${spread.avgLentRate.toFixed(1)}%</div>
+            </div>
+            <div>
+              <div class="bar-val" style="color:var(--due-soon-fg);">${escapeHtml(formatMoney(spread.borrowedInterest, currency))}</div>
+              <div class="bar-rate">${spread.avgBorrowedRate.toFixed(1)}%</div>
+            </div>
+            <div>
+              <div class="bar-val" style="color:${marginColor};">${escapeHtml(netSign + formatMoney(spread.netInterestSpread, currency))}</div>
+              <div class="bar-rate">${rateSign}${spread.rateSpread.toFixed(1)}%</div>
+            </div>
+          </div>
+          <div class="bar-canvas">
+            <div class="bar-gridline" style="top:12%;"></div>
+            <div class="bar-gridline" style="top:56%;"></div>
+            <div class="bar-track"><div class="bar-fill" style="height:${earnedH}%;background:#1D8A57;"></div></div>
+            <div class="bar-track"><div class="bar-fill" style="height:${paidH}%;background:var(--due-soon-fg);"></div></div>
+            <div class="bar-track"><div class="bar-fill" style="height:${netH}%;background:${marginColor};"></div></div>
+          </div>
+          <div class="bar-cats-row">
+            <div>Interest<br/>Earned</div>
+            <div>Interest<br/>Paid</div>
+            <div>${isProfit ? "Net Profit<br/>Margin" : "Net<br/>Shortfall"}</div>
+          </div>
+        </section>
+
+        <div class="terms-grid">
+          <div class="term-tile">
+            <div class="term-label">Lent Principal</div>
+            <div class="term-value">${escapeHtml(formatMoney(spread.lentPrincipal, currency))}</div>
+            <div class="term-sub">${spread.lentBorrowersCount} ${spread.lentBorrowersCount === 1 ? "borrower" : "borrowers"} • ${spread.activeLentCount} active</div>
+          </div>
+          <div class="term-tile">
+            <div class="term-label">Borrowed Principal</div>
+            <div class="term-value">${escapeHtml(formatMoney(spread.borrowedPrincipal, currency))}</div>
+            <div class="term-sub">${spread.borrowedLendersCount} ${spread.borrowedLendersCount === 1 ? "lender" : "lenders"} • ${spread.activeBorrowedCount} active</div>
+          </div>
+          <div class="term-tile">
+            <div class="term-label">Interest Earned</div>
+            <div class="term-value">${escapeHtml(formatMoney(spread.lentInterest, currency))}</div>
+            <div class="term-sub">Avg ${spread.avgLentRate.toFixed(1)}% / yr</div>
+          </div>
+          <div class="term-tile">
+            <div class="term-label">Interest Payable</div>
+            <div class="term-value">${escapeHtml(formatMoney(spread.borrowedInterest, currency))}</div>
+            <div class="term-sub">Avg ${spread.avgBorrowedRate.toFixed(1)}% / yr</div>
+          </div>
+        </div>
+      `;
+    } else {
+      const hasLent = spread.lentPrincipal > 0;
+      const hasBorrowed = spread.borrowedPrincipal > 0;
+      html += `
+        <div class="card summary-empty">
+          <div class="summary-empty-icon">
+            <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor" aria-hidden="true">
+              <path d="M5 9.2h3V19H5zM10.6 5h2.8v14h-2.8zm5.6 8H19v6h-2.8z"/>
+            </svg>
+          </div>
+          <h2 style="margin:0 0 6px;font-size:18px;">${
+            hasLent ? "Add a Borrowed Loan to Compare" : hasBorrowed ? "Add a Lent Loan to Compare" : "No Active Loans Yet"
+          }</h2>
+          <p style="margin:0 0 18px;font-size:14px;color:var(--ink-muted);">${
+            hasLent
+              ? `You have ${formatMoney(spread.lentPrincipal, currency)} lent out. Add a loan you borrowed to see your profit margin and interest spread graph.`
+              : hasBorrowed
+              ? `You have ${formatMoney(spread.borrowedPrincipal, currency)} borrowed. Add a loan you lent out to see your profit margin and interest spread graph.`
+              : "Add at least one loan on both the Lent and Borrowed tabs to view the visual comparison chart and net profit margin."
+          }</p>
+          <div style="display:flex;gap:10px;">
+            ${!hasLent ? `<button type="button" id="btn-sum-add-lent" class="btn-primary">+ Add Borrower</button>` : ""}
+            ${!hasBorrowed ? `<button type="button" id="btn-sum-add-bor" class="${!hasLent ? "btn-outline" : "btn-primary"}" style="flex:1;">+ Add Lender</button>` : ""}
+          </div>
+        </div>
+      `;
+    }
+
+    els.screenRoot.innerHTML = html;
+    document.getElementById("btn-sum-currency")?.addEventListener("click", openCurrencyModal);
+    document.getElementById("btn-sum-add-lent")?.addEventListener("click", () => openAddEdit(null, null, "LENT"));
+    document.getElementById("btn-sum-add-bor")?.addEventListener("click", () => openAddEdit(null, null, "BORROWED"));
+  }
+
   function renderDetail() {
-    const { contacts } = computeData();
-    const contact = contacts.find((c) => c.contactKey === state.selectedContactKey);
+    const { allContacts } = computeData();
+    const contact =
+      allContacts.find((c) => c.contactKey === state.selectedContactKey && c.direction === state.selectedContactDirection) ||
+      allContacts.find((c) => c.contactKey === state.selectedContactKey);
     if (!contact) {
       state.screen = "home";
       render();
       return;
     }
+    const isBorrowed = contact.direction === "BORROWED";
     const loan = contact.loans.find((l) => l.id === state.selectedLoanId) || contact.soonestDueLoan;
     const currency = getCurrency();
     const [bg, fg] = avatarColors(contact.name);
@@ -763,7 +1135,15 @@
       <div class="subpage-bar">
         <div class="subpage-left">
           <button type="button" id="btn-back" class="icon-btn" aria-label="Back">←</button>
-          <h2 class="subpage-title">${contact.loanCount > 1 ? "Contact Loans" : "Borrower Details"}</h2>
+          <h2 class="subpage-title">${
+            contact.loanCount > 1 && isBorrowed
+              ? "Lender Loans"
+              : contact.loanCount > 1
+              ? "Contact Loans"
+              : isBorrowed
+              ? "Lender Details"
+              : "Borrower Details"
+          }</h2>
         </div>
         <div>
           <button type="button" id="btn-edit-loan" class="icon-btn" aria-label="Edit loan">✎</button>
@@ -792,7 +1172,7 @@
             <div class="combined-val">${escapeHtml(formatMoney(contact.totalRemaining, currency))}</div>
           </div>
           <div style="text-align:center;">
-            <div class="term-label">Total Paid</div>
+            <div class="term-label">${isBorrowed ? "Total Repaid" : "Total Paid"}</div>
             <div class="combined-val" style="color:var(--settled-fg);">${escapeHtml(formatMoney(contact.totalPaid, currency))}</div>
           </div>
           <div style="text-align:right;">
@@ -819,7 +1199,7 @@
             <div style="font-size:32px;font-weight:800;line-height:1.15;color:${loan.status === "SETTLED" ? "var(--settled-fg)" : "var(--ink)"};">${escapeHtml(formatMoney(loan.remainingBalance, currency))}</div>
           </div>
           <div style="text-align:right;">
-            <div class="term-label">Paid so far</div>
+            <div class="term-label">${isBorrowed ? "Repaid so far" : "Paid so far"}</div>
             <div style="font-size:16px;font-weight:800;color:var(--settled-fg);">${escapeHtml(formatMoney(loan.totalPaid, currency))}</div>
           </div>
         </div>
@@ -834,7 +1214,7 @@
             : ""
         }
         <div style="margin-top:16px;">
-          <button type="button" id="btn-record-payment" class="btn-primary" ${!state.online ? "disabled" : ""}>+ Record Payment</button>
+          <button type="button" id="btn-record-payment" class="btn-primary" ${!state.online ? "disabled" : ""}>${isBorrowed ? "+ Record Repayment" : "+ Record Payment"}</button>
         </div>
       </div>
 
@@ -843,14 +1223,14 @@
         <div class="countdown-sub">Flexible payments anytime within fixed ${escapeHtml(formatTenure(loan.tenureMonths).toLowerCase())} tenure</div>
         <div class="progress-track" style="background:rgba(255,255,255,0.5);"><div class="progress-fill" style="background:currentColor;width:${Math.round(loan.tenureProgress * 100)}%"></div></div>
         <div class="progress-meta" style="color:inherit;opacity:0.9;">
-          <span>Lent ${escapeHtml(formatDate(loan.startDay))}</span>
+          <span>${isBorrowed ? "Borrowed" : "Lent"} ${escapeHtml(formatDate(loan.startDay))}</span>
           <strong>Due ${escapeHtml(formatDate(loan.dueDay))}</strong>
         </div>
       </div>
 
       <div class="terms-grid">
         <div class="term-tile">
-          <div class="term-label">Principal Lent</div>
+          <div class="term-label">${isBorrowed ? "Principal Borrowed" : "Principal Lent"}</div>
           <div class="term-value">${escapeHtml(formatMoney(loan.principalAmount, currency))}</div>
           <div class="term-sub">Original amount</div>
         </div>
@@ -903,23 +1283,23 @@
     document.getElementById("btn-detail-msg").addEventListener("click", () => openContactMessage(contact));
     document.getElementById("btn-add-another").addEventListener("click", () => {
       if (!requireOnlineForWrite()) return;
-      openAddEdit(null, { contactKey: contact.contactKey, name: contact.name, phone: contact.phone });
+      openAddEdit(null, { contactKey: contact.contactKey, name: contact.name, phone: contact.phone, direction: contact.direction }, contact.direction);
     });
     document.getElementById("btn-edit-loan").addEventListener("click", () => {
       if (!requireOnlineForWrite()) return;
-      openAddEdit(loan.id, null);
+      openAddEdit(loan.id, null, loan.direction);
     });
     document.getElementById("btn-delete-loan").addEventListener("click", () => {
       if (!requireOnlineForWrite()) return;
       openConfirmModal(
-        contact.loanCount > 1 ? "Delete This Loan?" : "Delete borrower?",
+        contact.loanCount > 1 ? "Delete This Loan?" : isBorrowed ? "Delete lender?" : "Delete borrower?",
         contact.loanCount > 1
           ? `Delete this ${formatMoney(loan.principalAmount, currency)} loan for ${contact.name}? Their other loans will be kept.`
-          : `This will remove ${contact.name} and all recorded payment notes from this browser.`,
+          : `This will remove ${contact.name} and all recorded ${isBorrowed ? "repayment" : "payment"} notes from this browser.`,
         () => {
           state.loans = state.loans.filter((l) => l.id !== loan.id);
           saveLoans();
-          const remaining = state.loans.find((l) => l.contactKey === contact.contactKey);
+          const remaining = state.loans.find((l) => l.contactKey === contact.contactKey && (l.direction || "LENT") === contact.direction);
           if (remaining) {
             state.selectedLoanId = remaining.id;
           } else {
@@ -963,9 +1343,10 @@
     );
   }
 
-  function openAddEdit(editingId, prefillContact) {
+  function openAddEdit(editingId, prefillContact, direction = state.selectedDirection) {
     state.editingLoanId = editingId;
     state.prefillContact = prefillContact;
+    state.addEditDirection = direction === "BORROWED" ? "BORROWED" : "LENT";
     state.screen = "addEdit";
     render();
     window.scrollTo(0, 0);
@@ -977,6 +1358,7 @@
     const lockContact = Boolean(prefill);
     const currency = getCurrency();
 
+    let direction = existing ? (existing.direction === "BORROWED" ? "BORROWED" : "LENT") : prefill?.direction || state.addEditDirection;
     const defaultName = existing?.name ?? prefill?.name ?? "";
     const defaultPhone = existing?.phone ?? prefill?.phone ?? "";
     const defaultPrincipal = existing ? String(existing.principalAmount) : "";
@@ -986,19 +1368,31 @@
     const defaultTenure = existing ? String(existing.tenureMonths) : "12";
     const defaultDate = existing ? msToIso(existing.startDateMillis) : todayIso();
     const defaultNotes = existing?.notes || "";
+    const isBorrowedInit = direction === "BORROWED";
 
     els.screenRoot.innerHTML = `
       <div class="subpage-bar">
         <div class="subpage-left">
           <button type="button" id="btn-form-back" class="icon-btn" aria-label="Back">←</button>
-          <h2 class="subpage-title">${existing ? "Edit Loan" : prefill ? "Add Another Loan" : "Add Borrower"}</h2>
+          <h2 id="form-title" class="subpage-title">${existing ? "Edit Loan" : prefill ? "Add Another Loan" : isBorrowedInit ? "Add Lender" : "Add Borrower"}</h2>
         </div>
       </div>
 
       <form id="loan-form" class="card card-padded">
+        ${
+          !prefill
+            ? `<div class="field">
+                <label>Record Type</label>
+                <div class="segmented">
+                  <button type="button" class="seg-btn ${direction === "LENT" ? "selected" : ""}" data-dir="LENT">Lent Out</button>
+                  <button type="button" class="seg-btn ${direction === "BORROWED" ? "selected" : ""}" data-dir="BORROWED">Borrowed</button>
+                </div>
+              </div>`
+            : ""
+        }
         <div class="field">
-          <label for="f-name">Borrower Name</label>
-          <input id="f-name" type="text" required value="${escapeHtml(defaultName)}" ${lockContact ? "disabled" : ""} placeholder="e.g. Ramesh Kumar" />
+          <label id="lbl-name" for="f-name">${isBorrowedInit ? "Lender Name" : "Borrower Name"}</label>
+          <input id="f-name" type="text" required value="${escapeHtml(defaultName)}" ${lockContact ? "disabled" : ""} placeholder="${isBorrowedInit ? "e.g. Suresh Rao" : "e.g. Ramesh Kumar"}" />
         </div>
         <div class="field">
           <label for="f-phone">Phone Number (optional)</label>
@@ -1007,7 +1401,7 @@
         <div id="match-banner" class="link-banner hidden"></div>
         <div class="field-row">
           <div class="field">
-            <label for="f-principal">Amount Lent (${escapeHtml(currency.symbol.trim())})</label>
+            <label id="lbl-principal" for="f-principal">${isBorrowedInit ? "Amount Borrowed" : "Amount Lent"} (${escapeHtml(currency.symbol.trim())})</label>
             <input id="f-principal" type="number" step="0.01" min="1" required value="${escapeHtml(defaultPrincipal)}" placeholder="50000" />
           </div>
           <div class="field">
@@ -1082,6 +1476,18 @@
       state.screen = prefill || existing ? "detail" : "home";
       render();
     });
+    els.screenRoot.querySelectorAll("[data-dir]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        direction = btn.dataset.dir;
+        els.screenRoot.querySelectorAll("[data-dir]").forEach((b) => b.classList.toggle("selected", b === btn));
+        const isB = direction === "BORROWED";
+        document.getElementById("form-title").textContent = existing ? "Edit Loan" : isB ? "Add Lender" : "Add Borrower";
+        document.getElementById("lbl-name").textContent = isB ? "Lender Name" : "Borrower Name";
+        document.getElementById("f-name").placeholder = isB ? "e.g. Suresh Rao" : "e.g. Ramesh Kumar";
+        document.getElementById("lbl-principal").textContent = `${isB ? "Amount Borrowed" : "Amount Lent"} (${currency.symbol.trim()})`;
+        if (!existing) linkedKey = null;
+      })
+    );
     ["f-principal", "f-rate", "f-tenure"].forEach((id) =>
       document.getElementById(id).addEventListener("input", updatePreview)
     );
@@ -1128,6 +1534,7 @@
           name,
           phone,
           contactKey: key,
+          direction,
           principalAmount: principal,
           annualInterestRate: rate,
           interestType,
@@ -1136,12 +1543,12 @@
           startDateMillis: startMs,
           notes,
         });
-        state.selectedContactKey = key;
         state.selectedLoanId = existing.id;
       } else {
         const newLoan = {
           id: Date.now(),
           contactKey: key,
+          direction,
           name,
           phone,
           principalAmount: principal,
@@ -1154,9 +1561,11 @@
           payments: [],
         };
         state.loans.push(newLoan);
-        state.selectedContactKey = key;
         state.selectedLoanId = newLoan.id;
       }
+      state.selectedDirection = direction;
+      state.selectedContactDirection = direction;
+      state.selectedContactKey = key;
       saveLoans();
       state.screen = "detail";
       showToast(existing ? "Loan updated" : "Loan saved");
@@ -1331,14 +1740,15 @@
 
   function openPaymentModal(loan) {
     const currency = getCurrency();
+    const isBorrowed = loan.direction === "BORROWED";
     const half = Math.round(loan.remainingBalance / 2);
     els.modalRoot.classList.remove("hidden");
     els.modalRoot.innerHTML = `
       <div class="modal-sheet">
-        <h3 class="modal-title">Record Payment</h3>
-        <p class="modal-desc">From ${escapeHtml(loan.name)} • Remaining ${escapeHtml(formatMoney(loan.remainingBalance, currency))}</p>
+        <h3 class="modal-title">${isBorrowed ? "Record Repayment" : "Record Payment"}</h3>
+        <p class="modal-desc">${isBorrowed ? "To" : "From"} ${escapeHtml(loan.name)} • Remaining ${escapeHtml(formatMoney(loan.remainingBalance, currency))}</p>
         <div class="field">
-          <label for="p-amt">Amount Received (${escapeHtml(currency.symbol.trim())})</label>
+          <label for="p-amt">${isBorrowed ? "Amount Repaid" : "Amount Received"} (${escapeHtml(currency.symbol.trim())})</label>
           <input id="p-amt" type="number" step="0.01" min="0.01" placeholder="Enter amount" />
         </div>
         <div class="chips-row">
@@ -1357,7 +1767,7 @@
         </div>
         <div style="display:flex;gap:10px;">
           <button type="button" id="p-cancel" class="btn-outline" style="flex:1;">Cancel</button>
-          <button type="button" id="p-save" class="btn-primary" style="flex:2;">Save Payment</button>
+          <button type="button" id="p-save" class="btn-primary" style="flex:2;">${isBorrowed ? "Save Repayment" : "Save Payment"}</button>
         </div>
       </div>
     `;
@@ -1459,17 +1869,35 @@
   els.modalRoot.addEventListener("click", (e) => {
     if (e.target === els.modalRoot) closeModal();
   });
-  els.navHome.addEventListener("click", () => {
+  els.navLent.addEventListener("click", () => {
+    state.selectedDirection = "LENT";
+    state.search = "";
+    state.filter = "ALL";
     state.screen = "home";
     render();
+    window.scrollTo(0, 0);
+  });
+  els.navBorrowed.addEventListener("click", () => {
+    state.selectedDirection = "BORROWED";
+    state.search = "";
+    state.filter = "ALL";
+    state.screen = "home";
+    render();
+    window.scrollTo(0, 0);
+  });
+  els.navSummary.addEventListener("click", () => {
+    state.screen = "summary";
+    render();
+    window.scrollTo(0, 0);
   });
   els.navCalc.addEventListener("click", () => {
     state.screen = "calculator";
     render();
+    window.scrollTo(0, 0);
   });
   els.fabAdd.addEventListener("click", () => {
     if (!requireOnlineForWrite()) return;
-    openAddEdit(null, null);
+    openAddEdit(null, null, state.selectedDirection);
   });
 
   // Online / Offline handling
@@ -1533,6 +1961,9 @@
       });
     });
   }
+
+  // Seed realistic demo loans once on empty browser storage
+  seedDemoDataIfEmpty();
 
   // Initial render
   render();

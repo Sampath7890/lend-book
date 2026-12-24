@@ -58,9 +58,34 @@ enum class LoanFilter(val label: String) {
     SETTLED("Settled"),
 }
 
+enum class LoanDirection(val label: String, val personSingular: String) {
+    LENT("Lent", "Borrower"),
+    BORROWED("Borrowed", "Lender");
+
+    companion object {
+        fun fromStorage(raw: String?): LoanDirection {
+            return entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: LENT
+        }
+    }
+}
+
+data class SpreadSummary(
+    val lentPrincipal: Double = 0.0,
+    val borrowedPrincipal: Double = 0.0,
+    val lentInterest: Double = 0.0,
+    val borrowedInterest: Double = 0.0,
+    val avgLentRate: Double = 0.0,
+    val avgBorrowedRate: Double = 0.0,
+) {
+    val hasBothSides: Boolean get() = lentPrincipal > 0.0 && borrowedPrincipal > 0.0
+    val netInterestSpread: Double get() = lentInterest - borrowedInterest
+    val rateSpread: Double get() = avgLentRate - avgBorrowedRate
+}
+
 data class BorrowerLoanSummary(
     val id: Long,
     val contactKey: String,
+    val direction: LoanDirection,
     val name: String,
     val phone: String,
     val principalAmount: Double,
@@ -98,6 +123,7 @@ data class BorrowerLoanSummary(
 
 data class ContactGroupSummary(
     val contactKey: String,
+    val direction: LoanDirection,
     val name: String,
     val phone: String,
     val loans: List<BorrowerLoanSummary>,
@@ -335,10 +361,12 @@ object LoanCalculator {
         }
 
         val resolvedContactKey = b.contactKey.ifBlank { computeContactKey(b.name, b.phone) }
+        val resolvedDirection = LoanDirection.fromStorage(b.direction)
 
         return BorrowerLoanSummary(
             id = b.id,
             contactKey = resolvedContactKey,
+            direction = resolvedDirection,
             name = b.name,
             phone = b.phone,
             principalAmount = b.principalAmount,
@@ -368,8 +396,9 @@ object LoanCalculator {
 
     fun groupByContact(loans: List<BorrowerLoanSummary>): List<ContactGroupSummary> {
         return loans
-            .groupBy { it.contactKey }
-            .map { (key, groupLoans) ->
+            .groupBy { it.direction to it.contactKey }
+            .map { (pair, groupLoans) ->
+                val (direction, key) = pair
                 val ordered = groupLoans.sortedWith(
                     compareBy<BorrowerLoanSummary> { it.status == LoanStatus.SETTLED }
                         .thenBy { it.daysLeft }
@@ -377,12 +406,43 @@ object LoanCalculator {
                 val primary = ordered.first()
                 ContactGroupSummary(
                     contactKey = key,
+                    direction = direction,
                     name = primary.name,
                     phone = primary.phone.ifBlank { ordered.firstOrNull { it.phone.isNotBlank() }?.phone.orEmpty() },
                     loans = ordered,
                 )
             }
             .sortedBy { it.name.trim().lowercase(Locale.ROOT) }
+    }
+
+    fun computeSpread(allLoans: List<BorrowerLoanSummary>): SpreadSummary {
+        val activeLent = allLoans.filter { it.direction == LoanDirection.LENT && it.status != LoanStatus.SETTLED }
+        val activeBorrowed = allLoans.filter { it.direction == LoanDirection.BORROWED && it.status != LoanStatus.SETTLED }
+
+        val lentPrincipal = activeLent.sumOf { it.principalAmount }
+        val borrowedPrincipal = activeBorrowed.sumOf { it.principalAmount }
+        val lentInterest = activeLent.sumOf { it.totalInterest }
+        val borrowedInterest = activeBorrowed.sumOf { it.totalInterest }
+
+        val avgLentRate = if (lentPrincipal > 0.0) {
+            activeLent.sumOf { it.principalAmount * it.annualInterestRate } / lentPrincipal
+        } else {
+            0.0
+        }
+        val avgBorrowedRate = if (borrowedPrincipal > 0.0) {
+            activeBorrowed.sumOf { it.principalAmount * it.annualInterestRate } / borrowedPrincipal
+        } else {
+            0.0
+        }
+
+        return SpreadSummary(
+            lentPrincipal = lentPrincipal,
+            borrowedPrincipal = borrowedPrincipal,
+            lentInterest = lentInterest,
+            borrowedInterest = borrowedInterest,
+            avgLentRate = avgLentRate,
+            avgBorrowedRate = avgBorrowedRate,
+        )
     }
 
     fun summarizePortfolio(
@@ -527,9 +587,14 @@ object LoanCalculator {
         val remainingText = formatMoney(borrower.remainingBalance, currency)
         val totalText = formatMoney(borrower.totalPayable, currency)
         val dueDateText = formatDate(borrower.dueDateMillis)
+        val isBorrowed = borrower.direction == LoanDirection.BORROWED
 
         return if (borrower.status == LoanStatus.SETTLED) {
-            "Hi ${borrower.name}, thank you! Your loan of $totalText is fully paid (Total paid: $paidText). No balance remaining."
+            if (isBorrowed) {
+                "Hi ${borrower.name}, thank you! I have fully repaid the loan of $totalText (Total repaid: $paidText)."
+            } else {
+                "Hi ${borrower.name}, thank you! Your loan of $totalText is fully paid (Total paid: $paidText). No balance remaining."
+            }
         } else {
             val daysStatus = when {
                 borrower.daysLeft < 0 -> "${abs(borrower.daysLeft)} day(s) overdue (Due date: $dueDateText)"
@@ -537,8 +602,14 @@ object LoanCalculator {
                 borrower.daysLeft == 1 -> "1 day left (Due date: $dueDateText)"
                 else -> "${borrower.daysLeft} days left (Due date: $dueDateText)"
             }
-            "Hi ${borrower.name}, here is your loan update:\n" +
-                "Total paid: $paidText\n" +
+            val header = if (isBorrowed) {
+                "Hi ${borrower.name}, here is my repayment update:"
+            } else {
+                "Hi ${borrower.name}, here is your loan update:"
+            }
+            val paidLabel = if (isBorrowed) "Total repaid" else "Total paid"
+            "$header\n" +
+                "$paidLabel: $paidText\n" +
                 "Remaining balance: $remainingText\n" +
                 "Status: $daysStatus\n" +
                 "Thank you!"
@@ -553,15 +624,26 @@ object LoanCalculator {
             return buildReminderMessage(contact.loans.first(), currency)
         }
         val active = contact.activeLoans
+        val isBorrowed = contact.direction == LoanDirection.BORROWED
         if (active.isEmpty()) {
-            return "Hi ${contact.name}, thank you! All ${contact.loanCount} of your loans are fully settled (Total paid: ${formatMoney(contact.totalPaid, currency)})."
+            return if (isBorrowed) {
+                "Hi ${contact.name}, thank you! All ${contact.loanCount} loans I borrowed are fully repaid (Total repaid: ${formatMoney(contact.totalPaid, currency)})."
+            } else {
+                "Hi ${contact.name}, thank you! All ${contact.loanCount} of your loans are fully settled (Total paid: ${formatMoney(contact.totalPaid, currency)})."
+            }
         }
         val lines = StringBuilder()
-        lines.append("Hi ${contact.name}, here is your summary for ${active.size} active loan(s):\n")
+        val header = if (isBorrowed) {
+            "Hi ${contact.name}, here is my repayment summary for ${active.size} active loan(s):\n"
+        } else {
+            "Hi ${contact.name}, here is your summary for ${active.size} active loan(s):\n"
+        }
+        lines.append(header)
         active.forEachIndexed { idx, loan ->
             lines.append("Loan ${idx + 1}: Remaining ${formatMoney(loan.remainingBalance, currency)} • ${formatDaysLeftShort(loan)}\n")
         }
-        lines.append("Total paid: ${formatMoney(contact.totalPaid, currency)}\n")
+        val paidLabel = if (isBorrowed) "Total repaid" else "Total paid"
+        lines.append("$paidLabel: ${formatMoney(contact.totalPaid, currency)}\n")
         lines.append("Total remaining: ${formatMoney(contact.totalRemaining, currency)}\n")
         lines.append("Thank you!")
         return lines.toString()

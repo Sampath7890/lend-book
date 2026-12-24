@@ -85,10 +85,12 @@ private data class CustomPaymentEntry(
 @Composable
 fun InterestCalculatorScreen(
     currency: CurrencyOption,
-    onHomeClick: () -> Unit,
+    onLentClick: () -> Unit,
+    onBorrowedClick: () -> Unit,
+    onSummaryClick: () -> Unit,
     onCurrencyClick: () -> Unit,
 ) {
-    BackHandler(onBack = onHomeClick)
+    BackHandler(onBack = onLentClick)
 
     var principalText by remember { mutableStateOf("50000") }
     var rateText by remember { mutableStateOf("12") }
@@ -130,8 +132,10 @@ fun InterestCalculatorScreen(
         contentWindowInsets = WindowInsets.statusBars,
         bottomBar = {
             LendBookBottomBar(
-                isCalculatorSelected = true,
-                onHomeClick = onHomeClick,
+                selectedTab = BottomNavTab.CALCULATOR,
+                onLentClick = onLentClick,
+                onBorrowedClick = onBorrowedClick,
+                onSummaryClick = onSummaryClick,
                 onCalculatorClick = {},
             )
         },

@@ -96,6 +96,7 @@ import com.example.domain.BorrowerLoanSummary
 import com.example.domain.ContactGroupSummary
 import com.example.domain.InterestMode
 import com.example.domain.LoanCalculator
+import com.example.domain.LoanDirection
 import com.example.domain.LoanStatus
 import com.example.ui.components.ContactAvatar
 import com.example.ui.components.LoanStatusBadge
@@ -130,6 +131,8 @@ fun BorrowerDetailScreen(
     var showDeleteLoanDialog by remember { mutableStateOf(false) }
     var paymentToDelete by remember { mutableStateOf<PaymentEntity?>(null) }
 
+    val isBorrowed = contact.direction == LoanDirection.BORROWED
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -138,7 +141,12 @@ fun BorrowerDetailScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = if (contact.loanCount > 1) "Contact Loans" else "Borrower Details",
+                        text = when {
+                            contact.loanCount > 1 && isBorrowed -> "Lender Loans"
+                            contact.loanCount > 1 -> "Contact Loans"
+                            isBorrowed -> "Lender Details"
+                            else -> "Borrower Details"
+                        },
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     )
                 },
@@ -383,16 +391,23 @@ fun BorrowerDetailScreen(
             onDismissRequest = { showDeleteLoanDialog = false },
             title = {
                 Text(
-                    if (isMulti) "Delete This Loan?" else stringResource(R.string.delete_borrower_title)
+                    when {
+                        isMulti -> "Delete This Loan?"
+                        isBorrowed -> "Delete Lender?"
+                        else -> stringResource(R.string.delete_borrower_title)
+                    }
                 )
             },
             text = {
                 Text(
-                    if (isMulti) {
-                        val otherCount = contact.loanCount - 1
-                        "Delete the loan of ${LoanCalculator.formatMoney(selectedLoan.principalAmount, currency)} for ${contact.name} and its payment notes? Their other $otherCount ${if (otherCount == 1) "loan" else "loans"} will be kept."
-                    } else {
-                        stringResource(R.string.delete_borrower_message, contact.name)
+                    when {
+                        isMulti -> {
+                            val otherCount = contact.loanCount - 1
+                            val noteKind = if (isBorrowed) "repayment" else "payment"
+                            "Delete the loan of ${LoanCalculator.formatMoney(selectedLoan.principalAmount, currency)} for ${contact.name} and its $noteKind notes? Their other $otherCount ${if (otherCount == 1) "loan" else "loans"} will be kept."
+                        }
+                        isBorrowed -> "Delete ${contact.name} and all recorded repayments? This cannot be undone."
+                        else -> stringResource(R.string.delete_borrower_message, contact.name)
                     }
                 )
             },
@@ -594,7 +609,7 @@ private fun CombinedContactSummaryCard(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
-                    text = "Total Paid",
+                    text = if (contact.direction == LoanDirection.BORROWED) "Total Repaid" else "Total Paid",
                     style = MaterialTheme.typography.labelSmall.copy(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     ),
@@ -736,7 +751,7 @@ private fun BalanceAndRecordCard(
 
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        text = "Paid so far",
+                        text = if (borrower.direction == LoanDirection.BORROWED) "Repaid so far" else "Paid so far",
                         style = MaterialTheme.typography.labelSmall.copy(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         ),
@@ -833,7 +848,11 @@ private fun BalanceAndRecordCard(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = stringResource(R.string.action_record_payment),
+                    text = if (borrower.direction == LoanDirection.BORROWED) {
+                        "Record Repayment"
+                    } else {
+                        stringResource(R.string.action_record_payment)
+                    },
                     style = MaterialTheme.typography.titleSmall.copy(
                         color = MaterialTheme.colorScheme.onPrimary,
                         fontWeight = FontWeight.Bold,
@@ -919,7 +938,11 @@ private fun TenureCountdownCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "Lent ${LoanCalculator.formatDate(borrower.startDateMillis)}",
+                    text = if (borrower.direction == LoanDirection.BORROWED) {
+                        "Borrowed ${LoanCalculator.formatDate(borrower.startDateMillis)}"
+                    } else {
+                        "Lent ${LoanCalculator.formatDate(borrower.startDateMillis)}"
+                    },
                     style = MaterialTheme.typography.labelSmall.copy(color = fg.copy(alpha = 0.85f)),
                 )
                 Text(
@@ -946,7 +969,7 @@ private fun LoanTermsGrid(
         ) {
             TermTile(
                 icon = Icons.Rounded.Savings,
-                label = "Principal Lent",
+                label = if (borrower.direction == LoanDirection.BORROWED) "Principal Borrowed" else "Principal Lent",
                 value = LoanCalculator.formatMoney(borrower.principalAmount, currency),
                 sublabel = "Original amount",
                 modifier = Modifier.weight(1f),
@@ -1113,6 +1136,8 @@ private fun RecordPaymentSheet(
     var showDatePicker by remember { mutableStateOf(false) }
     var amountError by remember { mutableStateOf<String?>(null) }
 
+    val isBorrowed = borrower.direction == LoanDirection.BORROWED
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -1128,16 +1153,16 @@ private fun RecordPaymentSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "Record Payment",
+                text = if (isBorrowed) "Record Repayment" else "Record Payment",
                 style = MaterialTheme.typography.headlineMedium.copy(
                     fontWeight = FontWeight.Bold,
                 ),
             )
             Text(
-                text = if (isMultiLoan) {
-                    "Loan ${LoanCalculator.formatMoney(borrower.principalAmount, currency)} (${borrower.name}) • Remaining ${LoanCalculator.formatMoney(borrower.remainingBalance, currency)}"
-                } else {
-                    "From ${borrower.name} • Remaining ${LoanCalculator.formatMoney(borrower.remainingBalance, currency)}"
+                text = when {
+                    isMultiLoan -> "Loan ${LoanCalculator.formatMoney(borrower.principalAmount, currency)} (${borrower.name}) • Remaining ${LoanCalculator.formatMoney(borrower.remainingBalance, currency)}"
+                    isBorrowed -> "To ${borrower.name} • Remaining ${LoanCalculator.formatMoney(borrower.remainingBalance, currency)}"
+                    else -> "From ${borrower.name} • Remaining ${LoanCalculator.formatMoney(borrower.remainingBalance, currency)}"
                 },
                 style = MaterialTheme.typography.bodyMedium.copy(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1150,7 +1175,15 @@ private fun RecordPaymentSheet(
                     amountText = it.filter { ch -> ch.isDigit() || ch == '.' }
                     amountError = null
                 },
-                label = { Text("Amount Received (${currency.symbol.trim()})") },
+                label = {
+                    Text(
+                        if (isBorrowed) {
+                            "Amount Repaid (${currency.symbol.trim()})"
+                        } else {
+                            "Amount Received (${currency.symbol.trim()})"
+                        }
+                    )
+                },
                 isError = amountError != null,
                 supportingText = amountError?.let { { Text(it) } },
                 singleLine = true,
@@ -1293,7 +1326,7 @@ private fun RecordPaymentSheet(
                 shape = RoundedCornerShape(16.dp),
             ) {
                 Text(
-                    text = stringResource(R.string.action_save_payment),
+                    text = if (isBorrowed) "Save Repayment" else stringResource(R.string.action_save_payment),
                     style = MaterialTheme.typography.titleSmall.copy(
                         color = MaterialTheme.colorScheme.onPrimary,
                         fontWeight = FontWeight.Bold,
