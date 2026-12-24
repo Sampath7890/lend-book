@@ -18,7 +18,7 @@ android {
     targetSdk = 37
     versionCode = 2
     versionName = "1.1.0"
-    // Public release: LendBook v1.1.0.
+    // Public release: LendBook v1.1.0 (artifact upload path and release condition corrected).
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
