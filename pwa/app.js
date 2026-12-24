@@ -1956,9 +1956,17 @@
   // Safe Service Worker registration
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => {
-      navigator.serviceWorker.register("./sw.js").catch(() => {
-        // Safely ignore registration errors so the app keeps working normally
-      });
+      navigator.serviceWorker
+        .register("./sw.js", { updateViaCache: "none" })
+        .then((registration) => {
+          // Check the deployed worker on every app load so installed PWAs receive updates.
+          registration.update().catch(() => {
+            // Keep the installed app usable when the update check is temporarily unavailable.
+          });
+        })
+        .catch(() => {
+          // Safely ignore registration errors so the app keeps working normally.
+        });
     });
   }
 
