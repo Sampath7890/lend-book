@@ -103,6 +103,7 @@ LendBook follows a clean **MVVM + Repository** architecture with a pure Kotlin d
 ```text
 .
 ├── .github/workflows/
+│   ├── ci.yml                        # Pull-request and main-branch validation (Android + PWA)
 │   ├── build-apk.yml                 # GitHub Actions: build APKs and publish tagged releases
 │   └── deploy-pwa.yml                # GitHub Actions: deploy the PWA to GitHub Pages
 ├── app/
@@ -262,6 +263,7 @@ To install on phones, host `pwa/` over **HTTPS**:
 ```
 
 ### Automated GitHub Actions CI/CD
+- `.github/workflows/ci.yml` runs on relevant pull requests and relevant pushes to `main`: it validates PWA syntax/manifest, runs the PWA backup tests, compiles Android, runs Android unit tests, and assembles a debug APK. It uses a temporary CI-only debug key and does not need release-signing secrets.
 - Every push to `main` deploys the `pwa/` folder to GitHub Pages and builds a debug APK. The APK is available from the workflow run's **Artifacts** for 30 days.
 - To publish an Android release, push a version tag such as `v1.2.0`. The workflow builds a release APK, sets its displayed version from the tag, assigns an increasing Android version code, and attaches it to a new GitHub Release.
 - Before the first tagged release, add repository Actions secrets: `ANDROID_KEYSTORE_BASE64` (for example, output from `base64 -w 0 my-upload-key.jks`), `ANDROID_KEYSTORE_PASSWORD`, and `ANDROID_KEY_PASSWORD`. The keystore alias must be `upload`, matching the Gradle signing configuration. Use the same keystore for every release so existing installations can update without uninstalling. Add these under **Settings → Secrets and variables → Actions**; never commit or paste the keystore or passwords into chat.
