@@ -30,7 +30,7 @@ Then open `http://localhost:8080` in your browser.
 
 ## GitHub Pages deployment
 
-The workflow at `.github/workflows/deploy-pwa.yml` uploads this folder as the website root. It runs when changes to `pwa/` are pushed to the `web-deploy` branch, and can also be started manually from the GitHub Actions tab.
+The workflow at `.github/workflows/deploy-pwa.yml` uploads this folder as the website root. It runs when changes to `pwa/` are pushed to the `main` branch, and can also be started manually from the GitHub Actions tab.
 
 For the initial setup, open the repository's **Settings → Pages** and set **Build and deployment → Source** to **GitHub Actions**. Then check the **Actions** tab for the `Deploy LendBook PWA to GitHub Pages` workflow.
 
