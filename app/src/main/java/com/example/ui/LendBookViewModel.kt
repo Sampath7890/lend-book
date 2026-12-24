@@ -5,9 +5,12 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.BorrowerEntity
 import com.example.data.CurrencyOption
+import com.example.data.LastBackupInfo
 import com.example.data.LendBookRepository
+import com.example.data.ParsedAndroidBackup
 import com.example.data.PaymentEntity
 import com.example.data.ReminderSettings
+import com.example.data.RestoreSummary
 import com.example.domain.BorrowerLoanSummary
 import com.example.domain.ContactGroupSummary
 import com.example.domain.LoanCalculator
@@ -66,6 +69,8 @@ data class LendBookUiState(
     val prefillContact: PrefillContact? = null,
     val showCurrencyDialog: Boolean = false,
     val showReminderDialog: Boolean = false,
+    val showBackupDialog: Boolean = false,
+    val lastBackupInfo: LastBackupInfo? = null,
     val isReminderBannerDismissed: Boolean = false,
 )
 
@@ -79,6 +84,7 @@ class LendBookViewModel(
     private val currentScreen = MutableStateFlow<AppScreen>(AppScreen.Home)
     private val showCurrencyDialog = MutableStateFlow(false)
     private val showReminderDialog = MutableStateFlow(false)
+    private val showBackupDialog = MutableStateFlow(false)
     private val isReminderBannerDismissed = MutableStateFlow(false)
 
     private val rawBorrowers = repository.observeAllBorrowers()
@@ -92,21 +98,25 @@ class LendBookViewModel(
     private data class DialogState(
         val showCurrency: Boolean,
         val showReminder: Boolean,
+        val showBackup: Boolean,
+        val lastBackupInfo: LastBackupInfo?,
         val reminderSettings: ReminderSettings,
         val bannerDismissed: Boolean,
         val direction: LoanDirection,
     )
 
     private val dialogState = combine(
-        showCurrencyDialog,
-        showReminderDialog,
+        combine(showCurrencyDialog, showReminderDialog, showBackupDialog) { c, r, b -> Triple(c, r, b) },
+        repository.lastBackupInfo,
         repository.reminderSettings,
         isReminderBannerDismissed,
         selectedDirection,
-    ) { currencyDlg, reminderDlg, reminderSettings, bannerDismissed, direction ->
+    ) { (currencyDlg, reminderDlg, backupDlg), lastBackup, reminderSettings, bannerDismissed, direction ->
         DialogState(
             showCurrency = currencyDlg,
             showReminder = reminderDlg,
+            showBackup = backupDlg,
+            lastBackupInfo = lastBackup,
             reminderSettings = reminderSettings,
             bannerDismissed = bannerDismissed,
             direction = direction,
@@ -191,6 +201,8 @@ class LendBookViewModel(
             prefillContact = prefill,
             showCurrencyDialog = currencyDlg,
             showReminderDialog = reminderDlg,
+            showBackupDialog = dialogs.showBackup,
+            lastBackupInfo = dialogs.lastBackupInfo,
             isReminderBannerDismissed = bannerDismissed,
         )
     }.stateIn(
@@ -325,6 +337,26 @@ class LendBookViewModel(
 
     fun setReminderDialogVisible(visible: Boolean) {
         showReminderDialog.value = visible
+    }
+
+    fun setBackupDialogVisible(visible: Boolean) {
+        showBackupDialog.value = visible
+    }
+
+    suspend fun buildBackupJson(appVersion: String): Pair<String, LastBackupInfo> {
+        return repository.buildBackupJson(appVersion)
+    }
+
+    fun recordBackupCompleted(info: LastBackupInfo) {
+        repository.recordBackupCompleted(info)
+    }
+
+    suspend fun mergeBackup(parsed: ParsedAndroidBackup): RestoreSummary {
+        return repository.mergeBackup(parsed)
+    }
+
+    suspend fun replaceWithBackup(parsed: ParsedAndroidBackup): RestoreSummary {
+        return repository.replaceWithBackup(parsed)
     }
 
     fun dismissReminderBanner() {

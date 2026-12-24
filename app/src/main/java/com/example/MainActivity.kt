@@ -20,7 +20,9 @@ import com.example.notifications.DueReminderScheduler
 import com.example.ui.AppScreen
 import com.example.ui.LendBookViewModel
 import com.example.ui.enableHighRefreshRate
+import com.example.BuildConfig
 import com.example.ui.components.CurrencyPickerDialog
+import com.example.ui.components.DataBackupDialog
 import com.example.ui.components.ReminderSettingsDialog
 import com.example.ui.screens.AddEditBorrowerScreen
 import com.example.ui.screens.BorrowerDetailScreen
@@ -41,7 +43,7 @@ class MainActivity : ComponentActivity() {
         extractDeepLink(intent)
 
         val database = LendBookDatabase.getInstance(applicationContext)
-        val repository = LendBookRepository(database.lendBookDao(), applicationContext)
+        val repository = LendBookRepository(database.lendBookDao(), applicationContext, database)
 
         setContent {
             val viewModel: LendBookViewModel = viewModel(
@@ -73,6 +75,7 @@ class MainActivity : ComponentActivity() {
                                 onAddBorrowerClick = viewModel::openAddBorrower,
                                 onCurrencyClick = { viewModel.setCurrencyDialogVisible(true) },
                                 onRemindersClick = { viewModel.setReminderDialogVisible(true) },
+                                onBackupClick = { viewModel.setBackupDialogVisible(true) },
                                 onDismissReminderBanner = viewModel::dismissReminderBanner,
                                 onLentTabClick = viewModel::openLentTab,
                                 onBorrowedTabClick = viewModel::openBorrowedTab,
@@ -88,6 +91,7 @@ class MainActivity : ComponentActivity() {
                                 onBorrowedClick = viewModel::openBorrowedTab,
                                 onCalculatorClick = viewModel::openCalculator,
                                 onCurrencyClick = { viewModel.setCurrencyDialogVisible(true) },
+                                onBackupClick = { viewModel.setBackupDialogVisible(true) },
                                 onAddLentClick = { viewModel.openAddBorrower(LoanDirection.LENT) },
                                 onAddBorrowedClick = { viewModel.openAddBorrower(LoanDirection.BORROWED) },
                             )
@@ -130,6 +134,7 @@ class MainActivity : ComponentActivity() {
                                     onAddBorrowerClick = viewModel::openAddBorrower,
                                     onCurrencyClick = { viewModel.setCurrencyDialogVisible(true) },
                                     onRemindersClick = { viewModel.setReminderDialogVisible(true) },
+                                    onBackupClick = { viewModel.setBackupDialogVisible(true) },
                                     onDismissReminderBanner = viewModel::dismissReminderBanner,
                                     onLentTabClick = viewModel::openLentTab,
                                     onBorrowedTabClick = viewModel::openBorrowedTab,
@@ -169,6 +174,17 @@ class MainActivity : ComponentActivity() {
                         onToggleEnabled = viewModel::setRemindersEnabled,
                         onSelectDaysBefore = viewModel::setReminderDaysBefore,
                         onDismiss = { viewModel.setReminderDialogVisible(false) },
+                    )
+                }
+
+                if (uiState.showBackupDialog) {
+                    DataBackupDialog(
+                        lastBackupInfo = uiState.lastBackupInfo,
+                        onBuildBackupJson = { viewModel.buildBackupJson(BuildConfig.VERSION_NAME) },
+                        onRecordBackupCompleted = viewModel::recordBackupCompleted,
+                        onMergeBackup = viewModel::mergeBackup,
+                        onReplaceBackup = viewModel::replaceWithBackup,
+                        onDismiss = { viewModel.setBackupDialogVisible(false) },
                     )
                 }
             }

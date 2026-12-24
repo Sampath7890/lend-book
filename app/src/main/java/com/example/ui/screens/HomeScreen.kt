@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.CurrencyExchange
 import androidx.compose.material.icons.rounded.Message
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsNone
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -121,6 +122,7 @@ fun HomeScreen(
     onAddBorrowerClick: () -> Unit,
     onCurrencyClick: () -> Unit,
     onRemindersClick: () -> Unit,
+    onBackupClick: () -> Unit,
     onDismissReminderBanner: () -> Unit,
     onLentTabClick: () -> Unit,
     onBorrowedTabClick: () -> Unit,
@@ -199,6 +201,7 @@ fun HomeScreen(
                         hasUrgentAlerts = allUrgentLoans.isNotEmpty(),
                         hasOverdueAlerts = hasAnyOverdue,
                         onRemindersClick = onRemindersClick,
+                        onBackupClick = onBackupClick,
                         onCurrencyClick = onCurrencyClick,
                     )
                     Spacer(modifier = Modifier.height(14.dp))
@@ -336,6 +339,7 @@ private fun HomeHeader(
     hasUrgentAlerts: Boolean,
     hasOverdueAlerts: Boolean,
     onRemindersClick: () -> Unit,
+    onBackupClick: () -> Unit,
     onCurrencyClick: () -> Unit,
 ) {
     Row(
@@ -358,6 +362,8 @@ private fun HomeHeader(
                 style = MaterialTheme.typography.bodyMedium.copy(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
 
@@ -365,6 +371,26 @@ private fun HomeHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            Surface(
+                onClick = onBackupClick,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("open_backup_button"),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Save,
+                        contentDescription = stringResource(R.string.cd_data_backup),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
             Surface(
                 onClick = onRemindersClick,
                 modifier = Modifier
@@ -1116,7 +1142,7 @@ private fun LoanReminderBanner(
     val dueSoonCount = urgentLoans.size - overdueCount
     val hasOverdue = overdueCount > 0
     val totalDueAmount = urgentLoans.sumOf { it.remainingBalance }
-    val mostUrgent = urgentLoans.first()
+    val mostUrgent = urgentLoans.firstOrNull() ?: return
 
     val containerBg = if (hasOverdue) StatusOverdueBg else StatusDueSoonBg
     val accentFg = if (hasOverdue) StatusOverdueFg else StatusDueSoonFg

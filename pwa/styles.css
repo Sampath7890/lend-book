@@ -1316,3 +1316,128 @@ button, input, textarea {
   margin-bottom: 12px;
 }
 
+/* Data & Backup Sheet */
+.backup-section {
+  background: var(--surface-container);
+  border-radius: var(--radius-md);
+  padding: 14px;
+  margin-bottom: 12px;
+}
+
+.backup-section-title {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.backup-info-text {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--ink-muted);
+  line-height: 1.45;
+}
+
+.backup-last-meta {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--emerald-primary);
+  margin-bottom: 10px;
+}
+
+.backup-security-note {
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.backup-status {
+  padding: 11px 13px;
+  border-radius: 14px;
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 12px;
+  line-height: 1.4;
+}
+
+.backup-status.success {
+  background: var(--settled-bg);
+  color: var(--settled-fg);
+}
+
+.backup-status.info {
+  background: var(--due-soon-bg);
+  color: var(--due-soon-fg);
+}
+
+.backup-status.error {
+  background: var(--overdue-bg);
+  color: var(--overdue-fg);
+}
+
+.backup-preview-card {
+  border: 1px solid var(--outline);
+  background: var(--surface);
+  border-radius: var(--radius-md);
+  padding: 13px;
+  margin-top: 10px;
+}
+
+.backup-preview-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--emerald-primary);
+  margin-bottom: 4px;
+}
+
+.backup-preview-meta {
+  font-size: 12px;
+  color: var(--ink-muted);
+  margin-bottom: 4px;
+}
+
+.backup-preview-counts {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+  margin-bottom: 10px;
+}
+
+.btn-danger-outline {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 14px;
+  border-radius: 14px;
+  border: 1.5px solid var(--danger);
+  background: var(--surface);
+  color: var(--danger);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-danger {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 14px;
+  border-radius: 14px;
+  border: none;
+  background: var(--danger);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-secondary-tonal {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 14px;
+  border-radius: 14px;
+  border: none;
+  background: var(--emerald-container);
+  color: var(--on-emerald-container);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}

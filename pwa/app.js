@@ -4,6 +4,11 @@
   const STORAGE_KEY_LOANS = "lendbook_pwa_loans_v1";
   const STORAGE_KEY_PREFS = "lendbook_pwa_prefs_v1";
   const STORAGE_KEY_DEMO_SEEDED = "lendbook_pwa_demo_seeded_v1";
+  const STORAGE_KEY_LAST_BACKUP = "lendbook_pwa_last_backup_v1";
+  const BACKUP_FORMAT = "lendbook-backup";
+  const BACKUP_SCHEMA_VERSION = 1;
+  const BACKUP_PLATFORM = "pwa";
+  const APP_VERSION = "1.0";
   const DAY_MS = 86400000;
 
   const CURRENCIES = [
@@ -723,6 +728,9 @@
           <div class="subtitle">${isBorrowed ? "Money You Borrowed • Payable" : "Money Lent Out • Receivable"}</div>
         </div>
         <div class="header-actions">
+          <button type="button" id="btn-backup" class="pill-btn" aria-label="Data and backup">
+            Backup
+          </button>
           <button type="button" id="btn-currency" class="pill-btn" aria-label="Change currency">
             ${escapeHtml(currency.code)}
           </button>
@@ -877,6 +885,7 @@
 
     els.screenRoot.innerHTML = html;
 
+    document.getElementById("btn-backup")?.addEventListener("click", () => openBackupModal());
     document.getElementById("btn-currency")?.addEventListener("click", openCurrencyModal);
     document.getElementById("btn-dismiss-banner")?.addEventListener("click", () => {
       state.bannerDismissed = true;
@@ -947,9 +956,14 @@
           <h1>Summary</h1>
           <div class="subtitle">Lent vs Borrowed • Profit Margin</div>
         </div>
-        <button type="button" id="btn-sum-currency" class="pill-btn" aria-label="Change currency">
-          ${escapeHtml(currency.code)}
-        </button>
+        <div class="header-actions">
+          <button type="button" id="btn-sum-backup" class="pill-btn" aria-label="Data and backup">
+            Backup
+          </button>
+          <button type="button" id="btn-sum-currency" class="pill-btn" aria-label="Change currency">
+            ${escapeHtml(currency.code)}
+          </button>
+        </div>
       </header>
     `;
 
@@ -1107,6 +1121,7 @@
     }
 
     els.screenRoot.innerHTML = html;
+    document.getElementById("btn-sum-backup")?.addEventListener("click", () => openBackupModal());
     document.getElementById("btn-sum-currency")?.addEventListener("click", openCurrencyModal);
     document.getElementById("btn-sum-add-lent")?.addEventListener("click", () => openAddEdit(null, null, "LENT"));
     document.getElementById("btn-sum-add-bor")?.addEventListener("click", () => openAddEdit(null, null, "BORROWED"));
@@ -1848,6 +1863,751 @@
     });
   }
 
+  // --- Data Backup & Restore (Local JSON; never uses localStorage.clear()) ---
+  function clonePaymentPreservingFields(p) {
+    return {
+      ...p,
+      id: Number(p.id),
+      amount: Number(p.amount),
+      dateMillis: Number(p.dateMillis),
+      note: typeof p.note === "string" ? p.note : String(p.note ?? ""),
+    };
+  }
+
+  function cloneLoanPreservingFields(loan) {
+    const nameStr = String(loan.name ?? "").trim();
+    const phoneStr = typeof loan.phone === "string" ? loan.phone : String(loan.phone ?? "");
+    return {
+      ...loan,
+      id: Number(loan.id),
+      contactKey:
+        typeof loan.contactKey === "string" && loan.contactKey.trim()
+          ? loan.contactKey
+          : contactKeyOf(nameStr, phoneStr),
+      direction: loan.direction === "BORROWED" ? "BORROWED" : "LENT",
+      name: nameStr,
+      phone: phoneStr,
+      principalAmount: Number(loan.principalAmount),
+      annualInterestRate: Number(loan.annualInterestRate),
+      interestType: loan.interestType === "COMPOUND" ? "COMPOUND" : "SIMPLE",
+      interestMode: loan.interestMode === "REDUCING" ? "REDUCING" : "FIXED",
+      tenureMonths: Number(loan.tenureMonths),
+      startDateMillis: Number(loan.startDateMillis),
+      notes: typeof loan.notes === "string" ? loan.notes : String(loan.notes ?? ""),
+      payments: Array.isArray(loan.payments) ? loan.payments.map(clonePaymentPreservingFields) : [],
+    };
+  }
+
+  function readRawStorageLoansOrState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY_LOANS);
+      if (raw !== null) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return parsed.map(cloneLoanPreservingFields);
+        }
+      }
+    } catch {
+      // Fallback to in-memory state if raw localStorage JSON was unreadable
+    }
+    return (state.loans || []).map(cloneLoanPreservingFields);
+  }
+
+  function readRawStoragePrefsOrState() {
+    let rawPrefs = {};
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY_PREFS);
+      const parsed = raw ? JSON.parse(raw) : {};
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        rawPrefs = parsed;
+      }
+    } catch {
+      rawPrefs = {};
+    }
+    return {
+      ...rawPrefs,
+      currency: state.prefs.currency || rawPrefs.currency || "INR",
+      daysBeforeDue: Number.isFinite(state.prefs.daysBeforeDue) ? state.prefs.daysBeforeDue : 30,
+    };
+  }
+
+  function loadLastBackupMeta() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY_LAST_BACKUP);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.exportedAt === "string") {
+        return {
+          exportedAt: parsed.exportedAt,
+          loanCount: Number(parsed.loanCount || 0),
+          paymentCount: Number(parsed.paymentCount || 0),
+        };
+      }
+    } catch {
+      // Ignore corrupt metadata
+    }
+    return null;
+  }
+
+  function saveLastBackupMeta(meta) {
+    try {
+      localStorage.setItem(STORAGE_KEY_LAST_BACKUP, JSON.stringify(meta));
+    } catch {
+      // Non-fatal if metadata storage is full
+    }
+  }
+
+  function buildPwaBackupPayload() {
+    const loansSnapshot = readRawStorageLoansOrState();
+    const prefsSnapshot = readRawStoragePrefsOrState();
+    const demoSeeded = localStorage.getItem(STORAGE_KEY_DEMO_SEEDED) === "true";
+    const exportedAt = new Date().toISOString();
+    const paymentCount = loansSnapshot.reduce(
+      (sum, l) => sum + (Array.isArray(l.payments) ? l.payments.length : 0),
+      0
+    );
+
+    const payload = {
+      format: BACKUP_FORMAT,
+      schemaVersion: BACKUP_SCHEMA_VERSION,
+      platform: BACKUP_PLATFORM,
+      exportedAt,
+      appVersion: APP_VERSION,
+      data: {
+        loans: loansSnapshot,
+        preferences: prefsSnapshot,
+        demoSeeded,
+      },
+    };
+
+    return {
+      json: JSON.stringify(payload, null, 2),
+      meta: {
+        exportedAt,
+        loanCount: loansSnapshot.length,
+        paymentCount,
+      },
+    };
+  }
+
+  function exportPwaBackupFile(prefix = "LendBook-Backup") {
+    try {
+      const { json, meta } = buildPwaBackupPayload();
+      const fileName = `${prefix}-${todayIso()}.json`;
+      const blob = new Blob([json], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // Ignore revoke failure
+        }
+      }, 1000);
+      saveLastBackupMeta(meta);
+      return { ok: true, fileName, meta };
+    } catch (err) {
+      return { ok: false, error: err?.message || "Could not generate backup file." };
+    }
+  }
+
+  function isPlainObject(v) {
+    return typeof v === "object" && v !== null && !Array.isArray(v);
+  }
+
+  function parseAndValidatePwaBackup(jsonText) {
+    if (typeof jsonText !== "string" || !jsonText.trim()) {
+      return { ok: false, error: "The selected file is empty." };
+    }
+
+    let root;
+    try {
+      root = JSON.parse(jsonText.trim());
+    } catch {
+      return { ok: false, error: "The selected file is not valid JSON." };
+    }
+
+    if (!isPlainObject(root)) {
+      return { ok: false, error: "Backup file format is invalid." };
+    }
+    if (root.format !== BACKUP_FORMAT) {
+      return { ok: false, error: "Unrecognized backup file. Please choose a valid LendBook backup." };
+    }
+    if (!Number.isInteger(root.schemaVersion)) {
+      return { ok: false, error: "Backup file is missing a valid schema version." };
+    }
+    if (root.schemaVersion !== BACKUP_SCHEMA_VERSION) {
+      return {
+        ok: false,
+        error: `Unsupported backup version (${root.schemaVersion}). Please update LendBook to restore this file.`,
+      };
+    }
+    if (typeof root.platform !== "string" || !root.platform) {
+      return { ok: false, error: "Backup file is missing its platform identifier." };
+    }
+    if (root.platform === "android") {
+      return {
+        ok: false,
+        error:
+          "This backup was exported from the Android LendBook app. Android and PWA backups are separate and cannot be cross-imported.",
+      };
+    }
+    if (root.platform !== BACKUP_PLATFORM) {
+      return {
+        ok: false,
+        error: `Incompatible backup platform "${root.platform}". Expected a PWA LendBook backup.`,
+      };
+    }
+    if (typeof root.exportedAt !== "string" || !root.exportedAt.trim()) {
+      return { ok: false, error: "Backup file is missing its export timestamp." };
+    }
+    if (!isPlainObject(root.data)) {
+      return { ok: false, error: "Backup file is missing the data section." };
+    }
+    if (!Array.isArray(root.data.loans)) {
+      return { ok: false, error: "Backup file is missing the loans list." };
+    }
+
+    const seenLoanIds = new Set();
+    const seenPaymentIds = new Set();
+    const validatedLoans = [];
+
+    for (let i = 0; i < root.data.loans.length; i++) {
+      const rawLoan = root.data.loans[i];
+      if (!isPlainObject(rawLoan)) {
+        return { ok: false, error: `Loan record #${i + 1} is corrupted.` };
+      }
+      if (!Number.isInteger(rawLoan.id) || rawLoan.id <= 0) {
+        return { ok: false, error: `Loan record #${i + 1} is missing a valid numeric ID.` };
+      }
+      if (seenLoanIds.has(rawLoan.id)) {
+        return { ok: false, error: `Backup contains duplicate loan ID (${rawLoan.id}).` };
+      }
+      seenLoanIds.add(rawLoan.id);
+
+      if (typeof rawLoan.name !== "string" || !rawLoan.name.trim()) {
+        return { ok: false, error: `Loan #${rawLoan.id} is missing a contact name.` };
+      }
+      if (rawLoan.phone !== undefined && typeof rawLoan.phone !== "string") {
+        return { ok: false, error: `Loan #${rawLoan.id} (${rawLoan.name}) has an invalid phone field.` };
+      }
+      if (
+        typeof rawLoan.principalAmount !== "number" ||
+        !Number.isFinite(rawLoan.principalAmount) ||
+        rawLoan.principalAmount < 0
+      ) {
+        return { ok: false, error: `Loan #${rawLoan.id} (${rawLoan.name}) has an invalid principal amount.` };
+      }
+      if (
+        typeof rawLoan.annualInterestRate !== "number" ||
+        !Number.isFinite(rawLoan.annualInterestRate) ||
+        rawLoan.annualInterestRate < 0
+      ) {
+        return { ok: false, error: `Loan #${rawLoan.id} (${rawLoan.name}) has an invalid interest rate.` };
+      }
+      if (
+        rawLoan.interestType !== undefined &&
+        rawLoan.interestType !== "SIMPLE" &&
+        rawLoan.interestType !== "COMPOUND"
+      ) {
+        return { ok: false, error: `Loan #${rawLoan.id} (${rawLoan.name}) has an unsupported interest type.` };
+      }
+      if (
+        rawLoan.interestMode !== undefined &&
+        rawLoan.interestMode !== "FIXED" &&
+        rawLoan.interestMode !== "REDUCING"
+      ) {
+        return { ok: false, error: `Loan #${rawLoan.id} (${rawLoan.name}) has an unsupported interest mode.` };
+      }
+      if (
+        rawLoan.direction !== undefined &&
+        rawLoan.direction !== "LENT" &&
+        rawLoan.direction !== "BORROWED"
+      ) {
+        return { ok: false, error: `Loan #${rawLoan.id} (${rawLoan.name}) has an unsupported direction.` };
+      }
+      if (!Number.isInteger(rawLoan.tenureMonths) || rawLoan.tenureMonths < 1) {
+        return { ok: false, error: `Loan #${rawLoan.id} (${rawLoan.name}) has an invalid tenure.` };
+      }
+      if (
+        typeof rawLoan.startDateMillis !== "number" ||
+        !Number.isFinite(rawLoan.startDateMillis) ||
+        rawLoan.startDateMillis <= 0
+      ) {
+        return { ok: false, error: `Loan #${rawLoan.id} (${rawLoan.name}) is missing a valid start date.` };
+      }
+      if (!Array.isArray(rawLoan.payments)) {
+        return { ok: false, error: `Loan #${rawLoan.id} (${rawLoan.name}) is missing its payments array.` };
+      }
+
+      const validatedPayments = [];
+      for (let j = 0; j < rawLoan.payments.length; j++) {
+        const rawPay = rawLoan.payments[j];
+        if (!isPlainObject(rawPay)) {
+          return { ok: false, error: `Payment #${j + 1} on loan "${rawLoan.name}" is corrupted.` };
+        }
+        if (!Number.isInteger(rawPay.id) || rawPay.id <= 0) {
+          return { ok: false, error: `Payment #${j + 1} on loan "${rawLoan.name}" has an invalid ID.` };
+        }
+        if (seenPaymentIds.has(rawPay.id)) {
+          return { ok: false, error: `Backup contains duplicate payment ID (${rawPay.id}).` };
+        }
+        seenPaymentIds.add(rawPay.id);
+
+        if (typeof rawPay.amount !== "number" || !Number.isFinite(rawPay.amount) || rawPay.amount <= 0) {
+          return { ok: false, error: `Payment #${rawPay.id} on loan "${rawLoan.name}" has an invalid amount.` };
+        }
+        if (
+          typeof rawPay.dateMillis !== "number" ||
+          !Number.isFinite(rawPay.dateMillis) ||
+          rawPay.dateMillis <= 0
+        ) {
+          return { ok: false, error: `Payment #${rawPay.id} on loan "${rawLoan.name}" is missing a valid date.` };
+        }
+        if (rawPay.note !== undefined && typeof rawPay.note !== "string") {
+          return { ok: false, error: `Payment #${rawPay.id} on loan "${rawLoan.name}" has an invalid note.` };
+        }
+        validatedPayments.push(clonePaymentPreservingFields(rawPay));
+      }
+
+      const clonedLoan = cloneLoanPreservingFields(rawLoan);
+      clonedLoan.payments = validatedPayments;
+      validatedLoans.push(clonedLoan);
+    }
+
+    let validatedPrefs = { currency: "INR", daysBeforeDue: 30 };
+    if (root.data.preferences !== undefined && root.data.preferences !== null) {
+      if (!isPlainObject(root.data.preferences)) {
+        return { ok: false, error: "Backup preferences section is corrupted." };
+      }
+      const rawPrefs = root.data.preferences;
+      const curValid = CURRENCIES.some((c) => c.code === rawPrefs.currency) ? rawPrefs.currency : "INR";
+      const daysValid = Number.isFinite(rawPrefs.daysBeforeDue)
+        ? Math.max(1, Math.min(90, Math.round(rawPrefs.daysBeforeDue)))
+        : 30;
+      validatedPrefs = {
+        ...rawPrefs,
+        currency: curValid,
+        daysBeforeDue: daysValid,
+      };
+    }
+
+    const lentLoans = validatedLoans.filter((l) => l.direction === "LENT").length;
+    const borrowedLoans = validatedLoans.filter((l) => l.direction === "BORROWED").length;
+    const totalPayments = validatedLoans.reduce((sum, l) => sum + l.payments.length, 0);
+
+    return {
+      ok: true,
+      preview: {
+        exportedAt: root.exportedAt,
+        appVersion: typeof root.appVersion === "string" ? root.appVersion : "1.0",
+        totalLoans: validatedLoans.length,
+        lentLoans,
+        borrowedLoans,
+        totalPayments,
+        isEmptyBackup: validatedLoans.length === 0,
+        currency: validatedPrefs.currency,
+        parsed: {
+          loans: validatedLoans,
+          preferences: validatedPrefs,
+          demoSeeded: root.data.demoSeeded !== false,
+        },
+      },
+    };
+  }
+
+  function persistBackupSnapshotSafely(nextLoans, nextPrefs, nextDemoSeeded = "true") {
+    const prevLoansRaw = localStorage.getItem(STORAGE_KEY_LOANS);
+    const prevPrefsRaw = localStorage.getItem(STORAGE_KEY_PREFS);
+    const prevDemoRaw = localStorage.getItem(STORAGE_KEY_DEMO_SEEDED);
+    const prevLoansState = state.loans;
+    const prevPrefsState = state.prefs;
+
+    try {
+      localStorage.setItem(STORAGE_KEY_LOANS, JSON.stringify(nextLoans));
+      localStorage.setItem(STORAGE_KEY_PREFS, JSON.stringify(nextPrefs));
+      localStorage.setItem(STORAGE_KEY_DEMO_SEEDED, String(nextDemoSeeded));
+      state.loans = nextLoans;
+      state.prefs = nextPrefs;
+      return { ok: true };
+    } catch (err) {
+      // Atomic rollback of all existing keys + runtime state on QuotaExceededError or write failure
+      try {
+        if (prevLoansRaw === null) localStorage.removeItem(STORAGE_KEY_LOANS);
+        else localStorage.setItem(STORAGE_KEY_LOANS, prevLoansRaw);
+
+        if (prevPrefsRaw === null) localStorage.removeItem(STORAGE_KEY_PREFS);
+        else localStorage.setItem(STORAGE_KEY_PREFS, prevPrefsRaw);
+
+        if (prevDemoRaw === null) localStorage.removeItem(STORAGE_KEY_DEMO_SEEDED);
+        else localStorage.setItem(STORAGE_KEY_DEMO_SEEDED, prevDemoRaw);
+      } catch {
+        // Best-effort rollback
+      }
+      state.loans = prevLoansState;
+      state.prefs = prevPrefsState;
+      const isQuota = err && (err.name === "QuotaExceededError" || err.code === 22 || err.code === 1014);
+      return {
+        ok: false,
+        error: isQuota
+          ? "Browser storage limit reached. Your existing data was preserved untouched."
+          : err?.message || "Failed to save restored data. Existing data was preserved.",
+      };
+    }
+  }
+
+  function mergePwaBackup(parsedBackup) {
+    const workingLoans = readRawStorageLoansOrState();
+    const existingById = new Map();
+    const existingPaymentsById = new Map();
+
+    for (const loan of workingLoans) {
+      existingById.set(loan.id, loan);
+      for (const pay of loan.payments || []) {
+        existingPaymentsById.set(pay.id, { loanId: loan.id, payment: pay });
+      }
+    }
+
+    let addedLoans = 0;
+    let addedPayments = 0;
+    let skippedDuplicatePayments = 0;
+    let skippedConflicts = 0;
+
+    for (const incomingLoan of parsedBackup.loans) {
+      const existing = existingById.get(incomingLoan.id);
+      if (!existing) {
+        const cleanLoan = cloneLoanPreservingFields(incomingLoan);
+        const acceptedPayments = [];
+        for (const p of cleanLoan.payments) {
+          if (existingPaymentsById.has(p.id)) {
+            skippedConflicts++;
+          } else {
+            const clonedPay = clonePaymentPreservingFields(p);
+            acceptedPayments.push(clonedPay);
+            existingPaymentsById.set(clonedPay.id, { loanId: cleanLoan.id, payment: clonedPay });
+            addedPayments++;
+          }
+        }
+        cleanLoan.payments = acceptedPayments;
+        workingLoans.push(cleanLoan);
+        existingById.set(cleanLoan.id, cleanLoan);
+        addedLoans++;
+      } else {
+        const sameIdentity =
+          existing.name.trim().toLowerCase() === incomingLoan.name.trim().toLowerCase() &&
+          (existing.direction || "LENT") === (incomingLoan.direction || "LENT");
+
+        if (!sameIdentity) {
+          skippedConflicts++;
+          skippedConflicts += (incomingLoan.payments || []).length;
+        } else {
+          existing.payments = Array.isArray(existing.payments) ? existing.payments : [];
+          for (const p of incomingLoan.payments || []) {
+            const existingEntry = existingPaymentsById.get(p.id);
+            if (existingEntry) {
+              const ep = existingEntry.payment;
+              const matches =
+                existingEntry.loanId === existing.id &&
+                Math.abs(Number(ep.amount) - Number(p.amount)) < 0.01 &&
+                Number(ep.dateMillis) === Number(p.dateMillis) &&
+                String(ep.note || "").trim() === String(p.note || "").trim();
+              if (matches) skippedDuplicatePayments++;
+              else skippedConflicts++;
+            } else {
+              const clonedPay = clonePaymentPreservingFields(p);
+              existing.payments.push(clonedPay);
+              existingPaymentsById.set(clonedPay.id, { loanId: existing.id, payment: clonedPay });
+              addedPayments++;
+            }
+          }
+        }
+      }
+    }
+
+    const currentPrefs = readRawStoragePrefsOrState();
+    const persistResult = persistBackupSnapshotSafely(workingLoans, currentPrefs, "true");
+    if (!persistResult.ok) {
+      return persistResult;
+    }
+
+    return {
+      ok: true,
+      summary: {
+        mode: "MERGE",
+        addedLoans,
+        addedPayments,
+        skippedDuplicatePayments,
+        skippedConflicts,
+        totalLoans: workingLoans.length,
+      },
+    };
+  }
+
+  function replacePwaBackup(parsedBackup, safetyExporter = () => exportPwaBackupFile("LendBook-Safety-Backup")) {
+    // Safety backup MUST succeed before any existing record is modified
+    const safetyRes = safetyExporter();
+    if (!safetyRes || !safetyRes.ok) {
+      return {
+        ok: false,
+        error:
+          safetyRes?.error ||
+          "Could not save pre-replace safety backup. Replace aborted and existing data was kept untouched.",
+      };
+    }
+
+    const nextLoans = parsedBackup.loans.map(cloneLoanPreservingFields);
+    const nextPrefs = { ...parsedBackup.preferences };
+    const persistResult = persistBackupSnapshotSafely(nextLoans, nextPrefs, "true");
+    if (!persistResult.ok) {
+      return persistResult;
+    }
+
+    const totalPayments = nextLoans.reduce((sum, l) => sum + l.payments.length, 0);
+    return {
+      ok: true,
+      safetyFileName: safetyRes.fileName,
+      summary: {
+        mode: "REPLACE",
+        totalLoans: nextLoans.length,
+        totalPayments,
+      },
+    };
+  }
+
+  function formatBackupTimestamp(isoStr) {
+    try {
+      const d = new Date(isoStr);
+      if (Number.isNaN(d.getTime())) return isoStr;
+      return d.toLocaleString(undefined, {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+    } catch {
+      return isoStr;
+    }
+  }
+
+  function openBackupModal(initialState = {}) {
+    let modalState = {
+      preview: initialState.preview || null,
+      fileName: initialState.fileName || "",
+      mode: initialState.mode || "MERGE", // MERGE | REPLACE
+      confirmingReplace: false,
+      status: initialState.status || null, // { tone: 'success'|'info'|'error', text: string }
+    };
+
+    function renderBackupSheet() {
+      const lastMeta = loadLastBackupMeta();
+      const lastText = lastMeta
+        ? `Last backup: ${formatBackupTimestamp(lastMeta.exportedAt)} (${lastMeta.loanCount} loans, ${lastMeta.paymentCount} payments)`
+        : "Last backup: No backup saved yet";
+
+      const p = modalState.preview;
+
+      els.modalRoot.classList.remove("hidden");
+      els.modalRoot.innerHTML = `
+        <div class="modal-sheet">
+          <h3 class="modal-title">Data & Backup</h3>
+          <p class="modal-desc">Save or restore your LendBook records locally on your device.</p>
+
+          ${
+            modalState.status
+              ? `<div id="bk-status" class="backup-status ${modalState.status.tone}">${escapeHtml(modalState.status.text)}</div>`
+              : ""
+          }
+
+          <div class="backup-section">
+            <h4 class="backup-section-title">Backup</h4>
+            <p class="backup-info-text">Includes all Lent & Borrowed loans, contact info, payment history, notes, currency, and app settings.</p>
+            <div class="backup-last-meta" id="bk-last-meta">${escapeHtml(lastText)}</div>
+            <button type="button" id="bk-create-btn" class="btn-primary" style="min-height:48px;">Create Backup</button>
+            <div class="backup-security-note">Backup files are unencrypted JSON. Keep them in a safe folder or private drive.</div>
+          </div>
+
+          <div class="backup-section" style="margin-bottom:14px;">
+            <h4 class="backup-section-title">Restore</h4>
+            <p class="backup-info-text">Select a LendBook JSON backup file to preview and merge or replace your records.</p>
+            <input id="bk-file-input" type="file" accept=".json,application/json" class="hidden" />
+            <button type="button" id="bk-select-btn" class="btn-secondary-tonal">Select Backup File</button>
+
+            ${
+              p
+                ? `
+              <div class="backup-preview-card" id="bk-preview">
+                <div class="backup-preview-title">Preview Backup${modalState.fileName ? ` • ${escapeHtml(modalState.fileName)}` : ""}</div>
+                <div class="backup-preview-meta">Exported: ${escapeHtml(formatBackupTimestamp(p.exportedAt))} • v${escapeHtml(p.appVersion)}</div>
+                <div class="backup-preview-counts">
+                  ${
+                    p.isEmptyBackup
+                      ? "Empty backup (0 loans, 0 payments)"
+                      : `${p.totalLoans} loans (${p.lentLoans} Lent, ${p.borrowedLoans} Borrowed) • ${p.totalPayments} payments • ${escapeHtml(p.currency)}`
+                  }
+                </div>
+                ${
+                  p.isEmptyBackup
+                    ? `<div class="helper-text" style="color:var(--due-soon-fg);margin:0 0 10px;">Restoring an empty backup will not auto-add demo loans.</div>`
+                    : ""
+                }
+
+                <div class="field" style="margin-bottom:10px;">
+                  <label>Restore Mode</label>
+                  <div class="segmented">
+                    <button type="button" class="seg-btn ${modalState.mode === "MERGE" ? "selected" : ""}" data-rmode="MERGE">Merge (Recommended)</button>
+                    <button type="button" class="seg-btn ${modalState.mode === "REPLACE" ? "selected" : ""}" data-rmode="REPLACE">Replace All</button>
+                  </div>
+                </div>
+
+                ${
+                  modalState.mode === "MERGE"
+                    ? `
+                      <div class="helper-text" style="margin:0 0 10px;">Keeps your current loans untouched and safely adds missing loans and payments without duplicates.</div>
+                      <button type="button" id="bk-merge-btn" class="btn-primary" style="min-height:48px;">Merge with Existing Data</button>
+                    `
+                    : !modalState.confirmingReplace
+                    ? `
+                      <div class="helper-text" style="color:var(--danger);margin:0 0 10px;">Replaces all current loans, payments, and preferences after saving a safety backup first.</div>
+                      <button type="button" id="bk-replace-btn" class="btn-danger-outline">Replace Existing Data</button>
+                    `
+                    : `
+                      <div class="backup-status error" style="margin-bottom:10px;">
+                        <strong>Confirm Replace:</strong> All existing records will be replaced by ${p.totalLoans} loan(s) and ${p.totalPayments} payment(s). A safety backup will be downloaded first; if it fails, nothing is changed.
+                      </div>
+                      <div style="display:flex;gap:8px;">
+                        <button type="button" id="bk-replace-cancel" class="btn-outline" style="flex:1;">Cancel</button>
+                        <button type="button" id="bk-replace-confirm" class="btn-danger" style="flex:2;">Save Safety Backup & Replace</button>
+                      </div>
+                    `
+                }
+              </div>
+            `
+                : ""
+            }
+          </div>
+
+          <button type="button" id="bk-close-btn" class="btn-outline" style="width:100%;">Close</button>
+        </div>
+      `;
+
+      document.getElementById("bk-close-btn").addEventListener("click", closeModal);
+
+      document.getElementById("bk-create-btn").addEventListener("click", () => {
+        const res = exportPwaBackupFile("LendBook-Backup");
+        if (res.ok) {
+          modalState.status = {
+            tone: "success",
+            text: `Backup downloaded as ${res.fileName} (${res.meta.loanCount} loans, ${res.meta.paymentCount} payments).`,
+          };
+          showToast("Backup file downloaded");
+        } else {
+          modalState.status = { tone: "error", text: res.error };
+        }
+        renderBackupSheet();
+      });
+
+      const fileInput = document.getElementById("bk-file-input");
+      document.getElementById("bk-select-btn").addEventListener("click", () => {
+        fileInput.click();
+      });
+      fileInput.addEventListener("change", async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        try {
+          const text = await file.text();
+          const parsedRes = parseAndValidatePwaBackup(text);
+          if (parsedRes.ok) {
+            modalState.preview = parsedRes.preview;
+            modalState.fileName = file.name || "";
+            modalState.mode = "MERGE";
+            modalState.confirmingReplace = false;
+            modalState.status = null;
+          } else {
+            modalState.preview = null;
+            modalState.fileName = "";
+            modalState.confirmingReplace = false;
+            modalState.status = { tone: "error", text: parsedRes.error };
+          }
+        } catch {
+          modalState.preview = null;
+          modalState.status = { tone: "error", text: "Could not read the selected file." };
+        }
+        renderBackupSheet();
+      });
+
+      els.modalRoot.querySelectorAll("[data-rmode]").forEach((btn) =>
+        btn.addEventListener("click", () => {
+          modalState.mode = btn.dataset.rmode;
+          modalState.confirmingReplace = false;
+          renderBackupSheet();
+        })
+      );
+
+      document.getElementById("bk-merge-btn")?.addEventListener("click", () => {
+        if (!modalState.preview) return;
+        const res = mergePwaBackup(modalState.preview.parsed);
+        if (res.ok) {
+          const s = res.summary;
+          let msg = `Merge complete: ${s.addedLoans} loan(s) added, ${s.addedPayments} payment(s) added`;
+          if (s.skippedDuplicatePayments > 0) msg += `, ${s.skippedDuplicatePayments} duplicate(s) skipped`;
+          if (s.skippedConflicts > 0) msg += `, ${s.skippedConflicts} conflict(s) preserved`;
+          msg += ".";
+          modalState.preview = null;
+          modalState.confirmingReplace = false;
+          modalState.status = { tone: "success", text: msg };
+          state.search = "";
+          state.filter = "ALL";
+          render();
+          showToast("Backup merged");
+        } else {
+          modalState.status = { tone: "error", text: res.error };
+        }
+        renderBackupSheet();
+      });
+
+      document.getElementById("bk-replace-btn")?.addEventListener("click", () => {
+        modalState.confirmingReplace = true;
+        renderBackupSheet();
+      });
+
+      document.getElementById("bk-replace-cancel")?.addEventListener("click", () => {
+        modalState.confirmingReplace = false;
+        renderBackupSheet();
+      });
+
+      document.getElementById("bk-replace-confirm")?.addEventListener("click", () => {
+        if (!modalState.preview) return;
+        const res = replacePwaBackup(modalState.preview.parsed);
+        if (res.ok) {
+          modalState.preview = null;
+          modalState.mode = "MERGE";
+          modalState.confirmingReplace = false;
+          modalState.status = {
+            tone: "success",
+            text: `Safety backup (${res.safetyFileName}) saved and data replaced (${res.summary.totalLoans} loans, ${res.summary.totalPayments} payments restored).`,
+          };
+          state.search = "";
+          state.filter = "ALL";
+          render();
+          showToast("Data replaced cleanly");
+        } else {
+          modalState.confirmingReplace = false;
+          modalState.status = { tone: "error", text: res.error };
+        }
+        renderBackupSheet();
+      });
+    }
+
+    renderBackupSheet();
+  }
+
   function openIosInstallGuide() {
     els.modalRoot.classList.remove("hidden");
     els.modalRoot.innerHTML = `
@@ -1972,6 +2732,24 @@
 
   // Seed realistic demo loans once on empty browser storage
   seedDemoDataIfEmpty();
+
+  // Optional test hook for Node unit tests (no effect in browser runtime)
+  if (typeof globalThis !== "undefined" && globalThis.__LENDBOOK_ENABLE_TEST_HOOK__) {
+    globalThis.__LENDBOOK_TEST_API__ = {
+      STORAGE_KEY_LOANS,
+      STORAGE_KEY_PREFS,
+      STORAGE_KEY_DEMO_SEEDED,
+      STORAGE_KEY_LAST_BACKUP,
+      getState: () => state,
+      seedDemoDataIfEmpty,
+      buildPwaBackupPayload,
+      exportPwaBackupFile,
+      parseAndValidatePwaBackup,
+      mergePwaBackup,
+      replacePwaBackup,
+      persistBackupSnapshotSafely,
+    };
+  }
 
   // Initial render
   render();

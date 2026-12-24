@@ -26,6 +26,9 @@ interface LendBookDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertBorrower(borrower: BorrowerEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertBorrowerAbort(borrower: BorrowerEntity): Long
+
     @Update
     suspend fun updateBorrower(borrower: BorrowerEntity)
 
@@ -35,6 +38,15 @@ interface LendBookDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPayment(payment: PaymentEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertPaymentAbort(payment: PaymentEntity): Long
+
     @Delete
     suspend fun deletePayment(payment: PaymentEntity)
+
+    @Query("DELETE FROM payments")
+    suspend fun deleteAllPayments()
+
+    @Query("DELETE FROM borrowers")
+    suspend fun deleteAllBorrowers()
 }

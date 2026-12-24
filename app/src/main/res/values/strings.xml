@@ -38,4 +38,12 @@
     <string name="delete_borrower_message">This will permanently remove %1$s and all recorded payment notes from this device.</string>
     <string name="delete_payment_title">Remove payment note?</string>
     <string name="delete_payment_message">This will remove the %1$s payment entry and recalculate the remaining balance.</string>
+    <string name="cd_data_backup">Data and backup</string>
+    <string name="backup_dialog_title">Data &amp; Backup</string>
+    <string name="backup_included_info">Includes all Lent &amp; Borrowed loans, contact details, payment history, notes, currency, and reminder settings.</string>
+    <string name="backup_security_notice">Backup files are plain unencrypted JSON. Keep them in a safe folder.</string>
+    <string name="backup_action_create">Create Backup</string>
+    <string name="restore_action_select">Select Backup File</string>
+    <string name="restore_action_merge">Merge with Existing Data</string>
+    <string name="restore_action_replace">Replace Existing Data</string>
 </resources>
