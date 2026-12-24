@@ -3,24 +3,8 @@ name: LendBook CI
 on:
   pull_request:
     branches: [main]
-    paths:
-      - "app/**"
-      - "pwa/**"
-      - "gradle/**"
-      - "*.gradle.kts"
-      - "gradle.properties"
-      - "gradlew"
-      - ".github/workflows/**"
   push:
     branches: [main]
-    paths:
-      - "app/**"
-      - "pwa/**"
-      - "gradle/**"
-      - "*.gradle.kts"
-      - "gradle.properties"
-      - "gradlew"
-      - ".github/workflows/**"
   workflow_dispatch:
 
 permissions:
