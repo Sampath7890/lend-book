@@ -1,18 +1,9 @@
-name: Build LendBook APK
+name: Build LendBook APK and publish tagged releases
 
 on:
   push:
     branches: [main]
     tags: ["v*"]
-    paths:
-      - "app/**"
-      - ".github/workflows/build-apk.yml"
-      - "gradle/**"
-      - "build.gradle.kts"
-      - "settings.gradle.kts"
-      - "gradle.properties"
-      - "gradlew"
-      - "gradlew.bat"
   workflow_dispatch:
 
 permissions:
@@ -43,6 +34,7 @@ jobs:
         run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
 
       - name: Create debug keystore
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         run: |
           keytool -genkeypair -v \
             -keystore debug.keystore \
@@ -52,50 +44,68 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
 
+      - name: Restore Android release signing key
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$ANDROID_KEYSTORE_BASE64" || { echo "Missing ANDROID_KEYSTORE_BASE64 repository secret." >&2; exit 1; }
+          test -n "$STORE_PASSWORD" || { echo "Missing ANDROID_KEYSTORE_PASSWORD repository secret." >&2; exit 1; }
+          test -n "$KEY_PASSWORD" || { echo "Missing ANDROID_KEY_PASSWORD repository secret." >&2; exit 1; }
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/upload-key.jks"
+
       - name: Build debug APK
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         run: |
           chmod +x ./gradlew
           ./gradlew --no-daemon assembleDebug
 
-      - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk LendBook-v1.1.0.apk
+      - name: Build signed release APK
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+          KEYSTORE_PATH: ${{ runner.temp }}/upload-key.jks
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          VERSION_NAME="${RELEASE_VERSION#v}"
+          RELEASE_VERSION_CODE=$((GITHUB_RUN_NUMBER + 2))
+          ./gradlew --no-daemon assembleRelease \
+            -PreleaseVersionName="$VERSION_NAME" \
+            -PreleaseVersionCode="$RELEASE_VERSION_CODE"
 
-      - name: Upload APK artifact
+      - name: Upload debug APK artifact
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         uses: actions/upload-artifact@v4
         with:
-          name: LendBook-APK
-          path: LendBook-v1.1.0.apk
+          name: LendBook-debug-${{ github.run_number }}
+          path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publish LendBook v1.1.0 release
-        if: github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, 'LendBook v1.1.0')
+      - name: Upload signed release APK artifact
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: LendBook-${{ github.ref_name }}
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish versioned GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: v1.1.0
-          RELEASE_TITLE: LendBook v1.1.0
-          RELEASE_NOTES: |
-            ## LendBook v1.1.0
-
-            This release adds two-way loan tracking and portfolio insights.
-
-            ### What's included
-            - Track money lent out and money borrowed separately.
-            - View dedicated Lent, Borrowed, and Summary sections.
-            - Review portfolio totals and interest spread.
-            - Use the companion PWA on Android, iOS, and desktop.
-
-            ### Important Android installation and data warning
-            This APK is signed with a newly generated temporary CI debug key. It is intended for a fresh installation. It may not install as an update over the v1.0.0 APK because Android requires the same signing certificate for in-place updates.
-
-            **Do not uninstall an existing LendBook installation just to install this APK unless you have independently backed up your records.** Uninstalling can delete locally stored Android loan data. The v1.0.0 release remains available.
-
-            The companion PWA stores records separately in browser local storage. Do not clear its site data when updating the website.
-          APK_FILE: LendBook-v1.1.0.apk
+          RELEASE_TAG: ${{ github.ref_name }}
+          APK_FILE: app/build/outputs/apk/release/app-release.apk
         run: |
           gh release create "$RELEASE_TAG" "$APK_FILE" \
             --repo "$GITHUB_REPOSITORY" \
-            --title "$RELEASE_TITLE" \
-            --notes "$RELEASE_NOTES" \
-            --latest \
-            --target "$GITHUB_SHA"
+            --title "LendBook $RELEASE_TAG" \
+            --generate-notes
